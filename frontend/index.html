@@ -3,48 +3,575 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nova AI Assistant</title>
+  <title>Nova AI — Voice-First Assistant</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
   <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
   <style>
-    * { box-sizing: border-box; font-family: "Segoe UI", sans-serif; }
-    body { margin: 0; background: #0f172a; color: #e2e8f0; }
-    .container { max-width: 1000px; margin: 0 auto; padding: 20px; }
-    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; flex-wrap: wrap; gap: 10px; }
-    .badge { padding: 6px 14px; border-radius: 999px; font-weight: 600; text-transform: uppercase; font-size: 12px; }
-    .sleeping { background: #334155; color: #cbd5e1; }
-    .listening { background: #16a34a; color: #fff; }
-    .speaking { background: #2563eb; color: #fff; }
-    .cloud { background: #7c3aed; color: #fff; }
-    .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; }
-    .card { background: #1e293b; border-radius: 12px; padding: 16px; border: 1px solid #334155; }
-    .chat-box { height: 420px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
-    .msg { padding: 10px 14px; border-radius: 10px; max-width: 80%; line-height: 1.4; }
-    .user { background: #2563eb; align-self: flex-end; color: #fff; }
-    .assistant { background: #334155; align-self: flex-start; }
-    .input-row { display: flex; gap: 8px; }
-    input { flex: 1; padding: 10px; border-radius: 8px; border: 1px solid #475569; background: #0f172a; color: #fff; }
-    button { padding: 10px 14px; border: none; border-radius: 8px; background: #3b82f6; color: #fff; font-weight: 600; cursor: pointer; }
-    button:hover { background: #2563eb; }
-    .mic-btn { background: #16a34a; }
-    .mic-btn.recording { background: #dc2626; }
-    .settings-bar { display: flex; gap: 8px; margin-bottom: 14px; align-items: center; font-size: 13px; }
-    h3 { margin-top: 0; font-size: 16px; color: #93c5fd; }
-    ul { padding-left: 18px; margin: 0; }
-    li { margin-bottom: 6px; font-size: 14px; color: #cbd5e1; }
-    @media (max-width: 768px) { .grid { grid-template-columns: 1fr; } }
+    :root {
+      --bg-base: #060714;
+      --bg-card: rgba(15, 18, 40, 0.74);
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --text-primary: #f8fafc;
+      --text-secondary: #94a3b8;
+      --accent-purple: #7c3aed;
+      --accent-cyan: #22d3ee;
+      --accent-blue: #3b82f6;
+    }
+
+    * {
+      box-sizing: border-box;
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      background-color: var(--bg-base);
+      color: var(--text-primary);
+      overflow-x: hidden;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+      background-size: 44px 44px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    body::after {
+      content: "";
+      position: fixed;
+      top: -20%;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 900px;
+      height: 520px;
+      background: radial-gradient(
+        ellipse at center,
+        rgba(124, 58, 237, 0.24) 0%,
+        rgba(34, 211, 238, 0.12) 45%,
+        transparent 75%
+      );
+      filter: blur(60px);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .app-shell {
+      position: relative;
+      z-index: 1;
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 20px 20px 40px;
+    }
+
+    /* Floating Glass Navbar */
+    .navbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 18px;
+      border-radius: 18px;
+      background: rgba(12, 14, 32, 0.8);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+      margin-bottom: 24px;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--text-primary);
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 0 18px rgba(34, 211, 238, 0.25);
+    }
+
+    .brand-name {
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-name span {
+      background: linear-gradient(90deg, #60a5fa, #22d3ee);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      color: var(--text-secondary);
+      font-size: 14px;
+      font-weight: 500;
+    }
+
+    .nav-links a {
+      color: inherit;
+      text-decoration: none;
+      transition: color 0.2s ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--text-primary);
+    }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    .status-pill.sleeping .status-dot { background: #64748b; }
+    .status-pill.starting .status-dot { background: #f59e0b; }
+    .status-pill.cloud .status-dot { background: #a855f7; box-shadow: 0 0 10px #a855f7; }
+    .status-pill.listening .status-dot {
+      background: #22d3ee;
+      box-shadow: 0 0 10px #22d3ee;
+      animation: pulse 1.4s infinite;
+    }
+    .status-pill.speaking .status-dot {
+      background: #a855f7;
+      box-shadow: 0 0 10px #a855f7;
+      animation: pulse 1s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.4); opacity: 0.65; }
+    }
+
+    .btn-gradient {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(90deg, #7c3aed 0%, #3b82f6 50%, #06b6d4 100%);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      box-shadow: 0 4px 20px rgba(56, 189, 248, 0.28);
+      transition: transform 0.15s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    }
+
+    .btn-gradient:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 26px rgba(56, 189, 248, 0.42);
+    }
+
+    .btn-gradient:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 15px;
+      border-radius: 12px;
+      border: 1px solid var(--border-subtle);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e2e8f0;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .btn-secondary:hover {
+      background: rgba(255, 255, 255, 0.12);
+      border-color: rgba(56, 189, 248, 0.4);
+    }
+
+    .btn-mic {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 11px 16px;
+      border-radius: 12px;
+      border: 1px solid rgba(34, 211, 238, 0.35);
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .btn-mic:hover {
+      background: rgba(16, 185, 129, 0.3);
+      color: #fff;
+    }
+
+    .btn-mic.recording {
+      background: rgba(220, 38, 38, 0.85);
+      border-color: #f87171;
+      color: #fff;
+      box-shadow: 0 0 18px rgba(239, 68, 68, 0.45);
+      animation: pulse 1.2s infinite;
+    }
+
+    .settings-bar {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 20px;
+      align-items: center;
+      font-size: 13px;
+    }
+
+    .settings-bar input {
+      flex: 1;
+      padding: 9px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border-subtle);
+      background: rgba(6, 8, 22, 0.85);
+      color: #fff;
+      outline: none;
+    }
+
+    /* Hero Banner */
+    .hero {
+      text-align: center;
+      margin-bottom: 26px;
+      padding: 4px 12px;
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 16px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      color: #7dd3fc;
+      font-size: 12.5px;
+      font-weight: 500;
+      margin-bottom: 14px;
+    }
+
+    .hero-badge-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #22d3ee;
+      box-shadow: 0 0 8px #22d3ee;
+    }
+
+    .hero h1 {
+      margin: 0 auto 10px;
+      max-width: 780px;
+      font-size: clamp(26px, 4.2vw, 44px);
+      font-weight: 800;
+      line-height: 1.12;
+      letter-spacing: -0.03em;
+    }
+
+    .hero h1 .gradient-text {
+      background: linear-gradient(90deg, #a78bfa 0%, #60a5fa 48%, #22d3ee 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .hero-sub {
+      margin: 0 auto;
+      max-width: 600px;
+      color: var(--text-secondary);
+      font-size: 14.5px;
+      line-height: 1.5;
+    }
+
+    /* Main Workspace Grid */
+    .workspace-grid {
+      display: grid;
+      grid-template-columns: 1.75fr 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    .glass-card {
+      background: var(--bg-card);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--border-subtle);
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    .card-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      color: #e2e8f0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .count-badge {
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: rgba(56, 189, 248, 0.14);
+      color: #7dd3fc;
+      border: 1px solid rgba(56, 189, 248, 0.25);
+    }
+
+    /* Chat Box */
+    .chat-box {
+      height: 400px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding-right: 6px;
+      margin-bottom: 14px;
+    }
+
+    .chat-box::-webkit-scrollbar {
+      width: 6px;
+    }
+    .chat-box::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.25);
+      border-radius: 999px;
+    }
+
+    .empty-chat {
+      margin: auto;
+      text-align: center;
+      color: var(--text-secondary);
+      max-width: 340px;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .msg {
+      padding: 11px 15px;
+      border-radius: 14px;
+      max-width: 82%;
+      font-size: 14px;
+      line-height: 1.5;
+      word-wrap: break-word;
+    }
+
+    .msg.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #6d28d9, #2563eb);
+      color: #fff;
+      border-bottom-right-radius: 4px;
+      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28);
+    }
+
+    .msg.assistant {
+      align-self: flex-start;
+      background: rgba(30, 41, 59, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: #e2e8f0;
+      border-bottom-left-radius: 4px;
+    }
+
+    .quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .chip {
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-subtle);
+      color: #cbd5e1;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .chip:hover {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.4);
+      color: #fff;
+    }
+
+    .input-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .input-row input {
+      flex: 1;
+      padding: 12px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border-subtle);
+      background: rgba(6, 8, 22, 0.85);
+      color: #fff;
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .input-row input:focus {
+      border-color: var(--accent-cyan);
+      box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.15);
+    }
+
+    .input-row input::placeholder {
+      color: #64748b;
+    }
+
+    /* Sidebar Cards */
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .item-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .item-row {
+      padding: 10px 12px;
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      font-size: 13.5px;
+      color: #cbd5e1;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .time-tag {
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(168, 85, 247, 0.16);
+      color: #d8b4fe;
+      white-space: nowrap;
+    }
+
+    .empty-text {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-secondary);
+    }
+
+    .voice-hint {
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+      margin: 0;
+    }
+
+    .voice-hint code {
+      background: rgba(56, 189, 248, 0.12);
+      color: #7dd3fc;
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+
+    @media (max-width: 860px) {
+      .workspace-grid {
+        grid-template-columns: 1fr;
+      }
+      .nav-links {
+        display: none;
+      }
+      .chat-box {
+        height: 340px;
+      }
+    }
   </style>
 </head>
 <body>
   <div id="root"></div>
 
   <script type="text/babel">
-    const { useState, useEffect } = React;
+    const { useState, useEffect, useRef } = React;
 
     // Local par empty ("") rahega; Vercel par apna Render URL daalein (ya UI se set karein)
     const DEFAULT_RENDER_URL = "https://nova-ai-9hz3.onrender.com";
     const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+
+    const QUICK_PROMPTS = [
+      "What time is it?",
+      "Take a screenshot",
+      "Show my notes",
+      "Show my reminders"
+    ];
 
     function App() {
       const [apiBase, setApiBase] = useState(
@@ -59,6 +586,7 @@
       const [input, setInput] = useState("");
       const [sending, setSending] = useState(false);
       const [recording, setRecording] = useState(false);
+      const chatEndRef = useRef(null);
 
       const fetchStatus = async () => {
         try {
@@ -79,6 +607,12 @@
         const timer = setInterval(fetchStatus, 2000);
         return () => clearInterval(timer);
       }, [apiBase]);
+
+      useEffect(() => {
+        if (chatEndRef.current) {
+          chatEndRef.current.scrollIntoView({ behavior: "smooth" });
+        }
+      }, [messages]);
 
       const playAudio = (audioBase64, fallbackText) => {
         if (audioBase64) {
@@ -150,26 +684,59 @@
       };
 
       return (
-        <div className="container">
-          <div className="header">
-            <h1>Nova AI Assistant</h1>
-            <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-              <span className={`badge ${status}`}>{status}</span>
+        <div className="app-shell">
+          <nav className="navbar">
+            <a href="#" className="brand">
+              <div className="brand-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                  <path
+                    d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4L12 2Z"
+                    fill="url(#novaSpark)"
+                  />
+                  <defs>
+                    <linearGradient id="novaSpark" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+                      <stop stopColor="#22d3ee" />
+                      <stop offset="1" stopColor="#a855f7" />
+                    </linearGradient>
+                  </defs>
+                </svg>
+              </div>
+              <div className="brand-name">
+                Nova <span>AI</span>
+              </div>
+            </a>
+
+            <div className="nav-links">
+              <a href="#conversation">Assistant</a>
+              <a href="#notes">Notes &amp; Reminders</a>
+              <a href="#voice">Voice Mode</a>
+            </div>
+
+            <div className="nav-actions">
+              <span className={`status-pill ${status}`}>
+                <span className="status-dot" />
+                {status}
+              </span>
               {isLocal && (
-                <button onClick={toggleSleep}>
+                <button className="btn-gradient" onClick={toggleSleep}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                    <line x1="12" y1="19" x2="12" y2="22" />
+                  </svg>
                   {isAwake ? "Put to Sleep" : "Wake Nova"}
                 </button>
               )}
               {!isLocal && (
-                <button onClick={() => setShowSettings(!showSettings)}>
+                <button className="btn-secondary" onClick={() => setShowSettings(!showSettings)}>
                   Backend URL
                 </button>
               )}
             </div>
-          </div>
+          </nav>
 
           {!isLocal && showSettings && (
-            <div className="card settings-bar">
+            <div className="glass-card settings-bar">
               <span>Render URL:</span>
               <input
                 value={apiBase}
@@ -179,16 +746,56 @@
             </div>
           )}
 
-          <div className="grid">
-            <div className="card">
-              <h3>Conversation</h3>
+          <section className="hero">
+            <div className="hero-badge">
+              <span className="hero-badge-dot" />
+              Voice-First AI Assistant • English &amp; Hindi/Hinglish
+            </div>
+            <h1>
+              Think it, Speak it,{" "}
+              <span className="gradient-text">Control it with Nova AI.</span>
+            </h1>
+            <p className="hero-sub">
+              Hands-free voice commands meet smart desktop automation. Speak naturally or type below in English or Hinglish.
+            </p>
+          </section>
+
+          <div className="workspace-grid">
+            <section id="conversation" className="glass-card">
+              <div className="card-header">
+                <h2 className="card-title">Live Conversation</h2>
+                <span className="count-badge">{messages.length} messages</span>
+              </div>
+
               <div className="chat-box">
-                {messages.map((m, i) => (
-                  <div key={i} className={`msg ${m.role}`}>
-                    {m.content}
+                {messages.length === 0 ? (
+                  <div className="empty-chat">
+                    Say <strong>"Hello Nova"</strong> or click <strong>Mic</strong> to start a conversation.
                   </div>
+                ) : (
+                  messages.map((m, i) => (
+                    <div key={i} className={`msg ${m.role}`}>
+                      {m.content}
+                    </div>
+                  ))
+                )}
+                <div ref={chatEndRef} />
+              </div>
+
+              <div className="quick-chips">
+                {QUICK_PROMPTS.map((prompt) => (
+                  <button
+                    key={prompt}
+                    type="button"
+                    className="chip"
+                    onClick={() => submitText(prompt)}
+                    disabled={sending}
+                  >
+                    {prompt}
+                  </button>
                 ))}
               </div>
+
               <form className="input-row" onSubmit={sendCommand}>
                 <input
                   value={input}
@@ -197,36 +804,62 @@
                 />
                 <button
                   type="button"
-                  className={`mic-btn ${recording ? "recording" : ""}`}
+                  className={`btn-mic ${recording ? "recording" : ""}`}
                   onClick={startBrowserMic}
                 >
                   {recording ? "Listening..." : "Mic"}
                 </button>
-                <button type="submit" disabled={sending}>
+                <button className="btn-gradient" type="submit" disabled={sending}>
                   {sending ? "Sending..." : "Send"}
                 </button>
               </form>
-            </div>
+            </section>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-              <div className="card">
-                <h3>Notes</h3>
-                {notes.length === 0 ? <p>No notes yet.</p> : (
-                  <ul>{notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
-                )}
-              </div>
-
-              <div className="card">
-                <h3>Reminders</h3>
-                {reminders.length === 0 ? <p>No reminders yet.</p> : (
-                  <ul>
-                    {reminders.map((r, i) => (
-                      <li key={i}>{r.text} {r.time ? `(${r.time})` : ""}</li>
+            <aside id="notes" className="sidebar">
+              <div className="glass-card">
+                <div className="card-header">
+                  <h2 className="card-title">Notes</h2>
+                  <span className="count-badge">{notes.length}</span>
+                </div>
+                {notes.length === 0 ? (
+                  <p className="empty-text">No notes yet. Ask Nova to save a note.</p>
+                ) : (
+                  <ul className="item-list">
+                    {notes.map((n, i) => (
+                      <li key={i} className="item-row">{n}</li>
                     ))}
                   </ul>
                 )}
               </div>
-            </div>
+
+              <div className="glass-card">
+                <div className="card-header">
+                  <h2 className="card-title">Reminders</h2>
+                  <span className="count-badge">{reminders.length}</span>
+                </div>
+                {reminders.length === 0 ? (
+                  <p className="empty-text">No reminders yet. Ask Nova to remind you.</p>
+                ) : (
+                  <ul className="item-list">
+                    {reminders.map((r, i) => (
+                      <li key={i} className="item-row">
+                        <span>{r.text}</span>
+                        {r.time && <span className="time-tag">{r.time}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div id="voice" className="glass-card">
+                <div className="card-header">
+                  <h2 className="card-title">Voice Controls</h2>
+                </div>
+                <p className="voice-hint">
+                  Wake Nova with <code>Hello Nova</code> or <code>Hey Nova</code>, pause with <code>Nova stop</code>, or click <strong>Mic</strong> for browser speech input.
+                </p>
+              </div>
+            </aside>
           </div>
         </div>
       );
