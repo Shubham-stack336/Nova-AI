@@ -4,6 +4,11 @@ from contextlib import asynccontextmanager
 import json
 import os
 import sys
+
+if sys.stdout is None:
+    sys.stdout = open("nova_background.log", "a", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = sys.stdout
 import threading
 import time
 import webbrowser
