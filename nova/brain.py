@@ -1,7 +1,9 @@
 import json
 import os
+import time
 from dotenv import load_dotenv
 from groq import Groq
+from nova.guardrails import check_prompt_injection, redact_pii, route_query
 from nova.memory import (
     get_all_facts,
     get_recent_messages,
@@ -9,6 +11,7 @@ from nova.memory import (
     save_message,
     search_memory,
 )
+from nova.observability import log_trace
 
 load_dotenv()
 
@@ -125,10 +128,37 @@ class NovaBrain:
         }]
 
     def think(self, user_text: str) -> dict:
+        t0 = time.perf_counter()
+        blocked, reason = check_prompt_injection(user_text)
+        if blocked:
+            log_trace(
+                event="brain.think",
+                query=redact_pii(user_text),
+                route="blocked",
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                model=self.model,
+                status="blocked",
+            )
+            return {
+                "action": "chat",
+                "params": {},
+                "actions": [{"action": "chat", "params": {}}],
+                "reply": reason,
+            }
+
         self.history.append({"role": "user", "content": user_text})
         save_message("user", user_text)
 
-        memory_context = self._build_memory_context(user_text)
+        route = route_query(user_text)
+        retrieved = search_memory(user_text, limit=4) if route == "rag" else []
+        facts = get_all_facts()
+        parts: list[str] = []
+        if facts:
+            parts.append("Known user facts: " + ", ".join(f"{k}={v}" for k, v in facts.items()))
+        if retrieved:
+            parts.append("Relevant past memory:\n" + "\n".join(retrieved))
+        memory_context = "\n".join(parts)
+
         system_content = SYSTEM_PROMPT
         if memory_context:
             system_content = f"{SYSTEM_PROMPT}\n\n[Long-Term Memory Context]\n{memory_context}"
@@ -155,6 +185,19 @@ class NovaBrain:
             self.history.append({"role": "assistant", "content": reply})
             save_message("assistant", reply)
 
+            usage = getattr(response, "usage", None)
+            tokens_est = int(getattr(usage, "total_tokens", 0) or (len(user_text) + len(reply)) // 4)
+            log_trace(
+                event="brain.think",
+                query=redact_pii(user_text),
+                route=route,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                model=self.model,
+                tokens_est=tokens_est,
+                retrieved_count=len(retrieved),
+                status="ok",
+            )
+
             return {
                 "action": actions[0]["action"],
                 "params": actions[0]["params"],
@@ -163,6 +206,14 @@ class NovaBrain:
             }
         except Exception as e:
             print(f"(AI Error: {e})")
+            log_trace(
+                event="brain.think",
+                query=redact_pii(user_text),
+                route=route,
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                model=self.model,
+                status="error",
+            )
             return {
                 "action": "chat",
                 "params": {},

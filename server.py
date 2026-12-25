@@ -1,13 +1,15 @@
 import asyncio
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
+import json
 import os
 import sys
 import threading
 import time
 import webbrowser
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 import uvicorn
 
@@ -22,6 +24,7 @@ from nova.memory import (
     mark_reminder_triggered,
     save_message,
 )
+from nova.observability import get_metrics_summary
 from nova.voice import listen, speak, speak_async
 
 WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova", "hi nova")
@@ -57,6 +60,55 @@ brain: NovaBrain | None = None
 brain_error: str = ""
 main_loop: asyncio.AbstractEventLoop | None = None
 active_ws: set[WebSocket] = set()
+
+# Lightweight query cache (Redis when REDIS_URL is set, in-memory TTL fallback) & rate limiter
+_cache_mem: dict[str, tuple[float, str]] = {}
+_cache_hits = 0
+_rate_buckets: dict[str, deque[float]] = defaultdict(deque)
+_redis_client = None
+if os.getenv("REDIS_URL"):
+    try:
+        import redis
+        _redis_client = redis.from_url(os.getenv("REDIS_URL"), decode_responses=True)
+    except Exception:
+        _redis_client = None
+
+
+def _check_rate_limit(client_ip: str, max_per_min: int = 30) -> None:
+    now = time.time()
+    q = _rate_buckets[client_ip]
+    while q and now - q[0] > 60:
+        q.popleft()
+    if len(q) >= max_per_min:
+        raise HTTPException(status_code=429, detail="Rate limit exceeded (max 30/min).")
+    q.append(now)
+
+
+def _cache_get(key: str) -> str | None:
+    global _cache_hits
+    if _redis_client is not None:
+        try:
+            val = _redis_client.get(f"nova:cache:{key}")
+            if val:
+                _cache_hits += 1
+                return val
+        except Exception:
+            pass
+    entry = _cache_mem.get(key)
+    if entry and time.time() < entry[0]:
+        _cache_hits += 1
+        return entry[1]
+    return None
+
+
+def _cache_set(key: str, val: str, ttl: int = 60) -> None:
+    if _redis_client is not None:
+        try:
+            _redis_client.setex(f"nova:cache:{key}", ttl, val)
+            return
+        except Exception:
+            pass
+    _cache_mem[key] = (time.time() + ttl, val)
 
 
 def _verify_token(token: str | None) -> None:
@@ -292,14 +344,58 @@ def get_status():
     return _build_status_payload()
 
 
+@app.get("/api/metrics")
+def get_metrics():
+    summary = get_metrics_summary()
+    summary["cache_hits"] = _cache_hits
+    summary["redis_enabled"] = _redis_client is not None
+    return summary
+
+
 @app.post("/api/command")
-def send_command(req: CommandRequest, x_nova_token: str | None = Header(default=None)):
+def send_command(
+    req: CommandRequest,
+    request: Request,
+    x_nova_token: str | None = Header(default=None),
+):
     _verify_token(x_nova_token)
+    client_ip = request.client.host if request.client else "unknown"
+    _check_rate_limit(client_ip)
     text = req.text.strip()
     if not text:
         return {"reply": ""}
+    cache_key = text.lower()
+    cached = _cache_get(cache_key)
+    if cached and len(text.split()) <= 5 and not any(w in cache_key for w in ("time", "screen", "note", "reminder", "whatsapp", "email", "open", "close")):
+        return {"reply": cached, "cached": True}
     reply = handle_command(text, async_speech=True)
+    _cache_set(cache_key, reply, ttl=60)
     return {"reply": reply}
+
+
+@app.post("/api/command/stream")
+async def stream_command(
+    req: CommandRequest,
+    request: Request,
+    x_nova_token: str | None = Header(default=None),
+):
+    """Server-Sent Events (SSE) endpoint that streams Nova's reply token by token."""
+    _verify_token(x_nova_token)
+    client_ip = request.client.host if request.client else "unknown"
+    _check_rate_limit(client_ip)
+    text = req.text.strip()
+
+    async def event_gen():
+        if not text:
+            yield "data: {\"done\": true, \"reply\": \"\"}\n\n"
+            return
+        reply = await asyncio.to_thread(handle_command, text, True)
+        for word in reply.split(" "):
+            yield f"data: {json.dumps({'token': word + ' '})}\n\n"
+            await asyncio.sleep(0.025)
+        yield f"data: {json.dumps({'done': True, 'reply': reply})}\n\n"
+
+    return StreamingResponse(event_gen(), media_type="text/event-stream")
 
 
 @app.post("/api/toggle-sleep")

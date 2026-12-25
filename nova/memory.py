@@ -1,4 +1,6 @@
+from collections import Counter
 from datetime import datetime, timedelta
+import math
 import re
 import sqlite3
 
@@ -111,30 +113,94 @@ def get_recent_messages(limit: int = 10) -> list[dict[str, str]]:
     return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
 
 
-def search_memory(query: str, limit: int = 5) -> list[str]:
-    """Search older messages and notes for relevant context."""
-    tokens = [t for t in re.findall(r"[a-zA-Z0-9_]{3,}", query.lower())][:5]
-    if not tokens:
+def _tokenize(text: str) -> list[str]:
+    return re.findall(r"[a-zA-Z0-9_]{2,}", text.lower())
+
+
+def _char_trigrams(text: str) -> Counter:
+    cleaned = f" {text.lower()} "
+    return Counter(cleaned[i : i + 3] for i in range(max(0, len(cleaned) - 2)))
+
+
+def _cosine_sim(c1: Counter, c2: Counter) -> float:
+    if not c1 or not c2:
+        return 0.0
+    dot = sum(c1[k] * c2[k] for k in c1 if k in c2)
+    if dot == 0:
+        return 0.0
+    n1 = math.sqrt(sum(v * v for v in c1.values()))
+    n2 = math.sqrt(sum(v * v for v in c2.values()))
+    return dot / (n1 * n2) if n1 and n2 else 0.0
+
+
+def hybrid_rank_documents(query: str, docs: list[str], top_k: int = 5) -> list[tuple[str, float]]:
+    """Hybrid BM25 keyword + trigram cosine similarity with Reciprocal Rank Fusion (RRF)."""
+    if not docs or not query.strip():
         return []
 
-    results: list[str] = []
-    with _get_connection() as conn:
-        like_clauses = " OR ".join("LOWER(content) LIKE ?" for _ in tokens)
-        params = [f"%{t}%" for t in tokens]
-        note_rows = conn.execute(
-            f"SELECT content, created_at FROM notes WHERE {like_clauses} ORDER BY id DESC LIMIT ?",
-            [*params, limit],
-        ).fetchall()
-        for r in note_rows:
-            results.append(f"[Note {r['created_at']}] {r['content']}")
+    q_tokens = _tokenize(query)
+    doc_tokens_list = [_tokenize(d) for d in docs]
+    avg_dl = sum(len(t) for t in doc_tokens_list) / max(len(docs), 1)
+    n_docs = len(docs)
 
-        msg_rows = conn.execute(
-            f"SELECT role, content, created_at FROM messages WHERE {like_clauses} ORDER BY id DESC LIMIT ?",
-            [*params, limit],
+    # Document frequency for BM25
+    df: Counter = Counter()
+    for toks in doc_tokens_list:
+        for t in set(toks):
+            df[t] += 1
+
+    k1, b = 1.5, 0.75
+    bm25_scores: list[float] = []
+    for toks in doc_tokens_list:
+        tf = Counter(toks)
+        dl = len(toks) or 1
+        score = 0.0
+        for qt in q_tokens:
+            if tf[qt] == 0:
+                continue
+            idf = math.log((n_docs - df[qt] + 0.5) / (df[qt] + 0.5) + 1.0)
+            denom = tf[qt] + k1 * (1 - b + b * (dl / avg_dl))
+            score += idf * (tf[qt] * (k1 + 1)) / denom
+        bm25_scores.append(score)
+
+    q_tri = _char_trigrams(query)
+    cos_scores = [_cosine_sim(q_tri, _char_trigrams(d)) for d in docs]
+
+    bm25_ranks = {idx: rank for rank, idx in enumerate(sorted(range(n_docs), key=lambda i: bm25_scores[i], reverse=True))}
+    cos_ranks = {idx: rank for rank, idx in enumerate(sorted(range(n_docs), key=lambda i: cos_scores[i], reverse=True))}
+
+    rrf_k = 60.0
+    fused: list[tuple[int, float]] = []
+    for idx in range(n_docs):
+        if bm25_scores[idx] == 0.0 and cos_scores[idx] < 0.08:
+            continue
+        rrf = (1.0 / (rrf_k + bm25_ranks[idx] + 1)) + (1.0 / (rrf_k + cos_ranks[idx] + 1))
+        # Lightweight exact-substring reranker boost
+        boost = 0.02 if query.lower().strip() in docs[idx].lower() else 0.0
+        fused.append((idx, rrf + boost))
+
+    fused.sort(key=lambda x: x[1], reverse=True)
+    return [(docs[idx], round(score, 5)) for idx, score in fused[:top_k]]
+
+
+def search_memory(query: str, limit: int = 5) -> list[str]:
+    """Hybrid BM25 + cosine RRF search across notes and chat history."""
+    with _get_connection() as conn:
+        note_rows = conn.execute(
+            "SELECT content, created_at FROM notes ORDER BY id DESC LIMIT 100"
         ).fetchall()
-        for r in msg_rows:
-            results.append(f"[{r['role']} {r['created_at']}] {r['content']}")
-    return results[:limit]
+        msg_rows = conn.execute(
+            "SELECT role, content, created_at FROM messages ORDER BY id DESC LIMIT 200"
+        ).fetchall()
+
+    corpus: list[str] = []
+    for r in note_rows:
+        corpus.append(f"[Note {r['created_at']}] {r['content']}")
+    for r in msg_rows:
+        corpus.append(f"[{r['role']} {r['created_at']}] {r['content']}")
+
+    ranked = hybrid_rank_documents(query, corpus, top_k=limit)
+    return [doc for doc, _ in ranked]
 
 
 def save_fact(key: str, value: str) -> None:

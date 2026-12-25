@@ -1,0 +1,36 @@
+name: Nova AI CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  eval-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install core dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install fastapi uvicorn websockets groq python-dotenv pillow
+
+      - name: Syntax check
+        run: python -m py_compile server.py nova/memory.py nova/brain.py nova/actions.py nova/voice.py nova/guardrails.py nova/observability.py nova/evals.py nova/mcp_server.py
+
+      - name: Run Retrieval & Guardrail Evals
+        run: python -m nova.evals
+
+      - name: Smoke test Cloud FastAPI & MCP server
+        env:
+          RENDER: "1"
+        run: |
+          python -c "import server; assert server.IS_CLOUD; print('Cloud status:', server.get_status()['status'])"
+          python -c "from nova.mcp_server import _handle_request; r = _handle_request({'jsonrpc':'2.0','id':1,'method':'tools/list'}); assert len(r['result']['tools']) == 4"
