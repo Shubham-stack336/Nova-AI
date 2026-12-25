@@ -1,5 +1,6 @@
 venv/
 __pycache__/
+*.pyc
 .env
 *.mp3
 *.db
@@ -7,3 +8,7 @@ screenshots/
 workspace/
 screenshot
 *.lnk
+credentials.json
+token.json
+nova_traces.jsonl
+nova_background.log

@@ -15,6 +15,8 @@ import time
 import urllib.parse
 import webbrowser
 from groq import Groq
+from nova.contacts import find_contacts
+from nova.gmail_client import fetch_recent_gmails, send_gmail_oauth
 from nova.memory import add_note, add_reminder, get_all_facts, list_notes, list_reminders, save_fact as db_save_fact
 import re
 import urllib.request
@@ -55,7 +57,7 @@ WEBSITE_ALLOWLIST = {
     "chatgpt": "https://chatgpt.com",
 }
 
-RISKY_ACTIONS = {"delete_file", "shutdown_pc"}
+RISKY_ACTIONS = {"delete_file", "shutdown_pc", "send_email"}
 
 
 def _safe_name(name: str) -> str:
@@ -436,68 +438,52 @@ def _decode_mime_header(value: str) -> str:
     return "".join(decoded).strip()
 
 
-def send_email(to: str = "", subject: str = "Message from Nova AI", body: str = "") -> str:
-    """Send an email using EMAIL_ADDRESS and EMAIL_APP_PASSWORD from .env."""
-    sender = os.getenv("EMAIL_ADDRESS", "").strip()
-    password = os.getenv("EMAIL_APP_PASSWORD", "").strip()
-    smtp_server = os.getenv("EMAIL_SMTP_SERVER", "smtp.gmail.com").strip()
-    if not sender or not password:
-        return "Email bhejne ke liye .env file mein EMAIL_ADDRESS aur EMAIL_APP_PASSWORD add karein."
+def resolve_email_recipient(to: str = "") -> tuple[str | None, str]:
+    """Resolve recipient from contacts.json or facts; ask user if multiple contacts match."""
+    raw = to.strip()
+    if not raw:
+        return None, "Kis ko email bhejna hai?"
+    if "@" in raw:
+        return raw, raw
 
-    recipient = _resolve_contact_value(to, "email")
-    if "@" not in recipient:
-        return f"Mujhe {to} ka email address nahi mila. Pehle bolein: Remember {to} email is <email@example.com>."
+    matches = [c for c in find_contacts(raw) if c.get("email")]
+    if len(matches) > 1:
+        options = ", ".join(f"{c['name']} ({c['email']})" for c in matches[:4])
+        return None, f"Is naam ke {len(matches)} contacts mile hain: {options}. Kripya poora naam batayein."
+    if len(matches) == 1:
+        c = matches[0]
+        return c["email"], f"{c['name']} ({c['email']})"
+
+    fallback = _resolve_contact_value(raw, "email")
+    if "@" in fallback:
+        return fallback, fallback
+    return None, f"Mujhe contacts.json mein {raw} ka email nahi mila. Kripya contacts.json mein email add karein."
+
+
+def send_email(to: str = "", subject: str = "Message from Nova AI", body: str = "") -> str:
+    """Send an email using Gmail API (OAuth2)."""
     if not body.strip():
         return "Email mein kya likhna hai?"
-
+    recipient, info = resolve_email_recipient(to)
+    if not recipient:
+        return info
     try:
-        msg = EmailMessage()
-        msg["From"] = sender
-        msg["To"] = recipient
-        msg["Subject"] = subject.strip() or "Message from Nova AI"
-        msg.set_content(body.strip())
-
-        with smtplib.SMTP_SSL(smtp_server, 465, timeout=15) as server:
-            server.login(sender, password)
-            server.send_message(msg)
-        return f"Email {recipient} ko bhej diya hai."
+        return send_gmail_oauth(recipient, subject.strip() or "Message from Nova AI", body.strip())
     except Exception as e:
         return f"Email bhejne mein error aaya: {e}"
 
 
 def check_emails(limit: int = 5) -> str:
-    """Check recent/unread emails from inbox using IMAP."""
-    sender = os.getenv("EMAIL_ADDRESS", "").strip()
-    password = os.getenv("EMAIL_APP_PASSWORD", "").strip()
-    imap_server = os.getenv("EMAIL_IMAP_SERVER", "imap.gmail.com").strip()
-    if not sender or not password:
-        return "Emails check karne ke liye .env file mein EMAIL_ADDRESS aur EMAIL_APP_PASSWORD add karein."
-
+    """Check recent emails from Gmail API (OAuth2) without executing email text."""
     try:
-        with imaplib.IMAP4_SSL(imap_server) as mail:
-            mail.login(sender, password)
-            mail.select("INBOX")
-            _, data = mail.search(None, "UNSEEN")
-            ids = data[0].split()
-            label = "unread"
-            if not ids:
-                _, data = mail.search(None, "ALL")
-                ids = data[0].split()
-                label = "recent"
-            if not ids:
-                return "Aapke inbox mein koi email nahi hai."
-
-            latest_ids = ids[-limit:]
-            summaries = []
-            for msg_id in reversed(latest_ids):
-                _, msg_data = mail.fetch(msg_id, "(RFC822.HEADER)")
-                raw_header = msg_data[0][1]
-                parsed = email.message_from_bytes(raw_header)
-                from_hdr = _decode_mime_header(parsed.get("From", "Unknown"))
-                subj_hdr = _decode_mime_header(parsed.get("Subject", "(No Subject)"))
-                summaries.append(f"{from_hdr} — {subj_hdr}")
-
-            return f"Aapke {len(summaries)} {label} emails hain: " + "; ".join(summaries)
+        emails = fetch_recent_gmails(max_results=limit)
+        if not emails:
+            return "Aapke inbox mein koi email nahi hai."
+        summaries = [
+            f"{m['from']} — {m['subject']} ({m['snippet'][:70]}...)"
+            for m in emails
+        ]
+        return f"Aapke {len(summaries)} recent emails hain: " + "; ".join(summaries)
     except Exception as e:
         return f"Emails check karne mein error aaya: {e}"
 

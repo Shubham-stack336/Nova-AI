@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 import uvicorn
 
-from nova.actions import RISKY_ACTIONS, execute_action
+from nova.actions import RISKY_ACTIONS, execute_action, resolve_email_recipient
 from nova.brain import NovaBrain
 from nova.memory import (
     get_all_facts,
@@ -170,7 +170,24 @@ def extract_wake_command(text: str) -> tuple[bool, str]:
     return False, ""
 
 
+pending_confirmation: dict | None = None
+
+
 def ask_confirmation(action: str, params: dict) -> bool:
+    if action == "send_email":
+        recipient, info = resolve_email_recipient(params.get("to", ""))
+        if not recipient:
+            set_status("speaking")
+            speak(info)
+            return False
+        subj = params.get("subject", "Message from Nova AI")
+        body = params.get("body", "")
+        set_status("speaking")
+        speak(f"Kya main {info} ko subject '{subj}' ke saath yeh message bhejun: {body}? Haan ya naa bolein.")
+        set_status("listening")
+        answer = listen(prompt="Waiting for email confirmation (haan/naa)...")
+        return any(word in answer.lower().strip() for word in CONFIRM_WORDS)
+
     target = params.get("name", "this item") if action == "delete_file" else "your PC"
     set_status("speaking")
     speak(f"Warning: Are you sure you want to {action.replace('_', ' ')} {target}? Say yes to confirm.")
@@ -188,6 +205,7 @@ def _shutdown_now() -> None:
 
 def handle_command(command: str, async_speech: bool = False) -> str:
     """Process a command via NovaBrain and execute single or multi-step actions."""
+    global pending_confirmation
     if brain is None:
         return brain_error or "NovaBrain is not initialized. Check GROQ_API_KEY."
     lowered = command.lower().strip(" .!?")
@@ -199,6 +217,19 @@ def handle_command(command: str, async_speech: bool = False) -> str:
         (speak_async if async_speech else speak)(bye)
         _shutdown_now()
         return bye
+
+    if pending_confirmation is not None:
+        pending = pending_confirmation
+        pending_confirmation = None
+        if any(word in lowered for word in CONFIRM_WORDS):
+            result = execute_action(pending["action"], pending["params"])
+        else:
+            result = "Okay, email cancel kar diya hai."
+        save_message("assistant", result)
+        set_status("speaking")
+        (speak_async if async_speech else speak)(result)
+        notify_clients("reply", {"reply": result})
+        return result
     notify_clients("thinking", {"command": command})
     decision = brain.think(command)
     actions = decision.get("actions") or [
@@ -222,6 +253,21 @@ def handle_command(command: str, async_speech: bool = False) -> str:
             continue
 
         if action in RISKY_ACTIONS:
+            if async_speech and action == "send_email":
+                recipient, info = resolve_email_recipient(params.get("to", ""))
+                if not recipient:
+                    say(info)
+                    results.append(info)
+                else:
+                    subj = params.get("subject", "Message from Nova AI")
+                    body = params.get("body", "")
+                    prompt_msg = f"Kya main {info} ko subject '{subj}' ke saath yeh message bhejun: {body}? Bhejne ke liye 'haan' bolein."
+                    pending_confirmation = {"action": action, "params": params}
+                    save_message("assistant", prompt_msg)
+                    set_status("speaking")
+                    say(prompt_msg)
+                    results.append(prompt_msg)
+                continue
             if ask_confirmation(action, params):
                 result = execute_action(action, params)
                 set_status("speaking")

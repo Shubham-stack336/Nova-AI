@@ -1,70 +1,103 @@
 from collections import Counter
 from datetime import datetime, timedelta
 import math
+import os
 import re
 import sqlite3
+from dotenv import load_dotenv
+
+load_dotenv()
 
 DB_PATH = "nova_memory.db"
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 
 
-def _get_connection() -> sqlite3.Connection:
+def _ph() -> str:
+    return "%s" if USE_POSTGRES else "?"
+
+
+def _get_connection():
+    if USE_POSTGRES:
+        import psycopg2
+        from psycopg2.extras import RealDictCursor
+        return psycopg2.connect(DATABASE_URL, cursor_factory=RealDictCursor)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 
+def _execute(sql: str, params: tuple = (), fetch: str | None = None):
+    conn = _get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(sql, params)
+        if fetch == "all":
+            rows = cur.fetchall()
+            conn.commit()
+            return rows
+        if fetch == "one":
+            row = cur.fetchone()
+            conn.commit()
+            return row
+        conn.commit()
+        return None
+    finally:
+        conn.close()
+
+
 def init_db() -> None:
-    """Create tables and run lightweight migrations if needed."""
-    with _get_connection() as conn:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS messages (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                role TEXT NOT NULL,
-                content TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
+    """Create tables in Neon Postgres or local SQLite."""
+    id_col = "SERIAL PRIMARY KEY" if USE_POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    _execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS messages (
+            id {id_col},
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL
         )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS notes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                content TEXT NOT NULL,
-                created_at TEXT NOT NULL
-            )
-            """
+        """
+    )
+    _execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS notes (
+            id {id_col},
+            content TEXT NOT NULL,
+            created_at TEXT NOT NULL
         )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS reminders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                text TEXT NOT NULL,
-                remind_time TEXT DEFAULT '',
-                due_at TEXT DEFAULT '',
-                triggered INTEGER DEFAULT 0,
-                created_at TEXT NOT NULL
-            )
-            """
+        """
+    )
+    _execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS reminders (
+            id {id_col},
+            text TEXT NOT NULL,
+            remind_time TEXT DEFAULT '',
+            due_at TEXT DEFAULT '',
+            triggered INTEGER DEFAULT 0,
+            created_at TEXT NOT NULL
         )
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS facts (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
+        """
+    )
+    _execute(
+        """
+        CREATE TABLE IF NOT EXISTS facts (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL,
+            updated_at TEXT NOT NULL
         )
+        """
+    )
+    if not USE_POSTGRES:
         cols = {
             row["name"]
-            for row in conn.execute("PRAGMA table_info(reminders)").fetchall()
+            for row in _execute("PRAGMA table_info(reminders)", fetch="all")
         }
         if "due_at" not in cols:
-            conn.execute("ALTER TABLE reminders ADD COLUMN due_at TEXT DEFAULT ''")
+            _execute("ALTER TABLE reminders ADD COLUMN due_at TEXT DEFAULT ''")
         if "triggered" not in cols:
-            conn.execute("ALTER TABLE reminders ADD COLUMN triggered INTEGER DEFAULT 0")
-        conn.commit()
+            _execute("ALTER TABLE reminders ADD COLUMN triggered INTEGER DEFAULT 0")
 
 
 def _parse_due_at(remind_time: str) -> str:
@@ -95,21 +128,21 @@ def _parse_due_at(remind_time: str) -> str:
 
 def save_message(role: str, content: str) -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with _get_connection() as conn:
-        conn.execute(
-            "INSERT INTO messages (role, content, created_at) VALUES (?, ?, ?)",
-            (role, content, now),
-        )
-        conn.commit()
+    p = _ph()
+    _execute(
+        f"INSERT INTO messages (role, content, created_at) VALUES ({p}, {p}, {p})",
+        (role, content, now),
+    )
 
 
 def get_recent_messages(limit: int = 10) -> list[dict[str, str]]:
     """Load recent chat history in chronological order."""
-    with _get_connection() as conn:
-        rows = conn.execute(
-            "SELECT role, content FROM messages ORDER BY id DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
+    p = _ph()
+    rows = _execute(
+        f"SELECT role, content FROM messages ORDER BY id DESC LIMIT {p}",
+        (limit,),
+        fetch="all",
+    )
     return [{"role": row["role"], "content": row["content"]} for row in reversed(rows)]
 
 
@@ -143,7 +176,6 @@ def hybrid_rank_documents(query: str, docs: list[str], top_k: int = 5) -> list[t
     avg_dl = sum(len(t) for t in doc_tokens_list) / max(len(docs), 1)
     n_docs = len(docs)
 
-    # Document frequency for BM25
     df: Counter = Counter()
     for toks in doc_tokens_list:
         for t in set(toks):
@@ -175,7 +207,6 @@ def hybrid_rank_documents(query: str, docs: list[str], top_k: int = 5) -> list[t
         if bm25_scores[idx] == 0.0 and cos_scores[idx] < 0.08:
             continue
         rrf = (1.0 / (rrf_k + bm25_ranks[idx] + 1)) + (1.0 / (rrf_k + cos_ranks[idx] + 1))
-        # Lightweight exact-substring reranker boost
         boost = 0.02 if query.lower().strip() in docs[idx].lower() else 0.0
         fused.append((idx, rrf + boost))
 
@@ -185,13 +216,8 @@ def hybrid_rank_documents(query: str, docs: list[str], top_k: int = 5) -> list[t
 
 def search_memory(query: str, limit: int = 5) -> list[str]:
     """Hybrid BM25 + cosine RRF search across notes and chat history."""
-    with _get_connection() as conn:
-        note_rows = conn.execute(
-            "SELECT content, created_at FROM notes ORDER BY id DESC LIMIT 100"
-        ).fetchall()
-        msg_rows = conn.execute(
-            "SELECT role, content, created_at FROM messages ORDER BY id DESC LIMIT 200"
-        ).fetchall()
+    note_rows = _execute("SELECT content, created_at FROM notes ORDER BY id DESC LIMIT 100", fetch="all")
+    msg_rows = _execute("SELECT role, content, created_at FROM messages ORDER BY id DESC LIMIT 200", fetch="all")
 
     corpus: list[str] = []
     for r in note_rows:
@@ -208,76 +234,64 @@ def save_fact(key: str, value: str) -> None:
     clean_key = key.strip().lower().replace(" ", "_")
     if not clean_key or not value.strip():
         return
-    with _get_connection() as conn:
-        conn.execute(
-            """
-            INSERT INTO facts (key, value, updated_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
-            """,
-            (clean_key, value.strip(), now),
-        )
-        conn.commit()
+    p = _ph()
+    _execute(
+        f"""
+        INSERT INTO facts (key, value, updated_at)
+        VALUES ({p}, {p}, {p})
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at
+        """,
+        (clean_key, value.strip(), now),
+    )
 
 
 def get_all_facts() -> dict[str, str]:
-    with _get_connection() as conn:
-        rows = conn.execute("SELECT key, value FROM facts ORDER BY updated_at DESC").fetchall()
+    rows = _execute("SELECT key, value FROM facts ORDER BY updated_at DESC", fetch="all")
     return {row["key"]: row["value"] for row in rows}
 
 
 def add_note(content: str) -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    with _get_connection() as conn:
-        conn.execute(
-            "INSERT INTO notes (content, created_at) VALUES (?, ?)",
-            (content, now),
-        )
-        conn.commit()
+    p = _ph()
+    _execute(f"INSERT INTO notes (content, created_at) VALUES ({p}, {p})", (content, now))
 
 
 def list_notes(limit: int = 5) -> list[str]:
-    with _get_connection() as conn:
-        rows = conn.execute(
-            "SELECT content FROM notes ORDER BY id DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
+    p = _ph()
+    rows = _execute(f"SELECT content FROM notes ORDER BY id DESC LIMIT {p}", (limit,), fetch="all")
     return [row["content"] for row in rows]
 
 
 def add_reminder(text: str, remind_time: str = "") -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     due_at = _parse_due_at(remind_time)
-    with _get_connection() as conn:
-        conn.execute(
-            "INSERT INTO reminders (text, remind_time, due_at, triggered, created_at) VALUES (?, ?, ?, 0, ?)",
-            (text, remind_time, due_at, now),
-        )
-        conn.commit()
+    p = _ph()
+    _execute(
+        f"INSERT INTO reminders (text, remind_time, due_at, triggered, created_at) VALUES ({p}, {p}, {p}, 0, {p})",
+        (text, remind_time, due_at, now),
+    )
 
 
 def list_reminders(limit: int = 5) -> list[tuple[str, str]]:
-    with _get_connection() as conn:
-        rows = conn.execute(
-            "SELECT text, remind_time FROM reminders ORDER BY id DESC LIMIT ?",
-            (limit,),
-        ).fetchall()
+    p = _ph()
+    rows = _execute(f"SELECT text, remind_time FROM reminders ORDER BY id DESC LIMIT {p}", (limit,), fetch="all")
     return [(row["text"], row["remind_time"]) for row in rows]
 
 
 def get_due_reminders() -> list[dict[str, str | int]]:
     """Return untriggered reminders whose due_at <= now."""
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
-    with _get_connection() as conn:
-        rows = conn.execute(
-            """
-            SELECT id, text, remind_time, due_at
-            FROM reminders
-            WHERE triggered = 0 AND due_at != '' AND due_at <= ?
-            ORDER BY id ASC
-            """,
-            (now_str,),
-        ).fetchall()
+    p = _ph()
+    rows = _execute(
+        f"""
+        SELECT id, text, remind_time, due_at
+        FROM reminders
+        WHERE triggered = 0 AND due_at != '' AND due_at <= {p}
+        ORDER BY id ASC
+        """,
+        (now_str,),
+        fetch="all",
+    )
     return [
         {"id": row["id"], "text": row["text"], "remind_time": row["remind_time"]}
         for row in rows
@@ -285,9 +299,8 @@ def get_due_reminders() -> list[dict[str, str | int]]:
 
 
 def mark_reminder_triggered(reminder_id: int) -> None:
-    with _get_connection() as conn:
-        conn.execute("UPDATE reminders SET triggered = 1 WHERE id = ?", (reminder_id,))
-        conn.commit()
+    p = _ph()
+    _execute(f"UPDATE reminders SET triggered = 1 WHERE id = {p}", (reminder_id,))
 
 
 init_db()
