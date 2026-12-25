@@ -4,11 +4,27 @@ import os
 import threading
 import time
 from dotenv import load_dotenv
-import edge_tts
+try:
+    import edge_tts
+except Exception:
+    edge_tts = None
+
 from groq import Groq
-import pygame
-import pyttsx3
-import speech_recognition as sr
+
+try:
+    import pygame
+except Exception:
+    pygame = None
+
+try:
+    import pyttsx3
+except Exception:
+    pyttsx3 = None
+
+try:
+    import speech_recognition as sr
+except Exception:
+    sr = None
 
 load_dotenv()
 
@@ -27,12 +43,15 @@ _HALLUCINATIONS = {
     ".",
 }
 
-_recognizer = sr.Recognizer()
-_recognizer.energy_threshold = 400
-_recognizer.dynamic_energy_threshold = True
-_recognizer.pause_threshold = 0.7
-_recognizer.non_speaking_duration = 0.35
-_recognizer.phrase_threshold = 0.2
+if sr is not None:
+    _recognizer = sr.Recognizer()
+    _recognizer.energy_threshold = 400
+    _recognizer.dynamic_energy_threshold = True
+    _recognizer.pause_threshold = 0.7
+    _recognizer.non_speaking_duration = 0.35
+    _recognizer.phrase_threshold = 0.2
+else:
+    _recognizer = None
 _is_calibrated = False
 
 _groq_key = os.getenv("GROQ_API_KEY")
@@ -48,6 +67,8 @@ async def _generate_speech(text: str, output_file: str) -> None:
 
 def _speak_offline(text: str) -> None:
     """Fallback offline voice using Windows SAPI5."""
+    if pyttsx3 is None:
+        return
     engine = pyttsx3.init()
     engine.setProperty("rate", 170)
     engine.say(text)
@@ -59,6 +80,8 @@ def speak(text: str) -> None:
     if not text:
         return
     print(f"Nova: {text}")
+    if edge_tts is None or pygame is None:
+        return
     with _speak_lock:
         try:
             asyncio.run(_generate_speech(text, TEMP_AUDIO))
@@ -85,7 +108,7 @@ def speak_async(text: str) -> None:
     threading.Thread(target=speak, args=(text,), daemon=True).start()
 
 
-def _transcribe_audio(audio: sr.AudioData) -> str:
+def _transcribe_audio(audio) -> str:
     """Transcribe speech using Groq Whisper with noise filtering, falling back to Google STT."""
     if _groq_client is not None:
         try:
@@ -120,6 +143,9 @@ def _transcribe_audio(audio: sr.AudioData) -> str:
 def listen(prompt: str = "Listening...", silent_errors: bool = False) -> str:
     """Listen to the microphone and return recognized text."""
     global _is_calibrated
+    if sr is None or _recognizer is None:
+        time.sleep(5)
+        return ""
     with sr.Microphone(sample_rate=16000) as source:
         if prompt:
             print(f"\n{prompt}")

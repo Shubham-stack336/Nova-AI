@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import os
+import sys
 import threading
 import time
 import webbrowser
@@ -46,12 +47,14 @@ SPEAK_RESULT_ACTIONS = {
 }
 
 API_TOKEN = os.getenv("NOVA_API_TOKEN", "").strip()
+IS_CLOUD = bool(os.getenv("RENDER") or os.getenv("PORT"))
 
 state = {
-    "status": "starting",
+    "status": "cloud" if IS_CLOUD else "starting",
     "is_awake": False,
 }
 brain: NovaBrain | None = None
+brain_error: str = ""
 main_loop: asyncio.AbstractEventLoop | None = None
 active_ws: set[WebSocket] = set()
 
@@ -127,9 +130,12 @@ def _shutdown_now() -> None:
 
 def handle_command(command: str, async_speech: bool = False) -> str:
     """Process a command via NovaBrain and execute single or multi-step actions."""
-    assert brain is not None
+    if brain is None:
+        return brain_error or "NovaBrain is not initialized. Check GROQ_API_KEY."
     lowered = command.lower().strip(" .!?")
     if any(word in lowered for word in EXIT_WORDS):
+        if IS_CLOUD:
+            return "Cloud mode mein exit disabled hai."
         bye = "Goodbye, closing Nova."
         set_status("speaking")
         (speak_async if async_speech else speak)(bye)
@@ -141,7 +147,10 @@ def handle_command(command: str, async_speech: bool = False) -> str:
         {"action": decision["action"], "params": decision["params"]}
     ]
     reply = decision["reply"]
-    say = speak_async if async_speech else speak
+    if IS_CLOUD:
+        say = lambda _t: None
+    else:
+        say = speak_async if async_speech else speak
 
     results: list[str] = []
     for step in actions:
@@ -180,7 +189,7 @@ def handle_command(command: str, async_speech: bool = False) -> str:
             results.append(reply)
 
     final_reply = " ".join(dict.fromkeys(r for r in results if r)) or reply
-    set_status("listening" if state["is_awake"] else "sleeping")
+    set_status("cloud" if IS_CLOUD else ("listening" if state["is_awake"] else "sleeping"))
     notify_clients("reply", {"reply": final_reply})
     return final_reply
 
@@ -247,10 +256,15 @@ def reminder_loop() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global brain, main_loop
+    global brain, brain_error, main_loop
     main_loop = asyncio.get_running_loop()
-    brain = NovaBrain()
-    threading.Thread(target=voice_loop, daemon=True).start()
+    try:
+        brain = NovaBrain()
+    except Exception as e:
+        brain_error = f"NovaBrain init error: {e}"
+        print(brain_error)
+    if not IS_CLOUD:
+        threading.Thread(target=voice_loop, daemon=True).start()
     threading.Thread(target=reminder_loop, daemon=True).start()
     yield
 
@@ -315,5 +329,9 @@ async def websocket_endpoint(ws: WebSocket):
 
 
 if __name__ == "__main__":
-    webbrowser.open("http://127.0.0.1:8000")
-    uvicorn.run(app, host="127.0.0.1", port=8000)
+    no_browser = "--no-browser" in sys.argv or os.getenv("NOVA_NO_BROWSER") == "1"
+    port = int(os.getenv("PORT", "8000"))
+    host = "0.0.0.0" if IS_CLOUD else "127.0.0.1"
+    if not no_browser and not IS_CLOUD:
+        webbrowser.open(f"http://127.0.0.1:{port}")
+    uvicorn.run(app, host=host, port=port)

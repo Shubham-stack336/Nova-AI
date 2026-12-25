@@ -15,10 +15,17 @@ import time
 import urllib.parse
 import webbrowser
 from groq import Groq
-import pyautogui
 from nova.memory import add_note, add_reminder, get_all_facts, list_notes, list_reminders, save_fact as db_save_fact
 import re
 import urllib.request
+
+
+def _get_pyautogui():
+    try:
+        import pyautogui
+        return pyautogui
+    except Exception:
+        return None
 
 
 SAFE_WORKSPACE = Path("workspace")
@@ -135,26 +142,32 @@ def play_youtube(query: str = "") -> str:
 
 
 def control_volume(action: str = "up") -> str:
+    pg = _get_pyautogui()
+    if pg is None:
+        return "Volume control sirf local Windows PC par kaam karta hai."
     mode = action.lower().strip()
     if mode in ("up", "increase", "badhao"):
         for _ in range(5):
-            pyautogui.press("volumeup")
+            pg.press("volumeup")
         return "Volume badha diya hai."
     if mode in ("down", "decrease", "kam"):
         for _ in range(5):
-            pyautogui.press("volumedown")
+            pg.press("volumedown")
         return "Volume kam kar diya hai."
     if mode in ("mute", "unmute", "chup"):
-        pyautogui.press("volumemute")
+        pg.press("volumemute")
         return "Volume mute ya unmute toggle kar diya hai."
     return "Volume ke liye up, down, ya mute bolein."
 
 
 def take_screenshot() -> str:
+    pg = _get_pyautogui()
+    if pg is None:
+        return "Screenshot sirf local PC par kaam karta hai."
     SCREENSHOTS_DIR.mkdir(exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     file_path = SCREENSHOTS_DIR / f"screenshot_{timestamp}.png"
-    image = pyautogui.screenshot()
+    image = pg.screenshot()
     image.save(file_path)
     return f"Screenshot save kar diya hai: {file_path}"
 
@@ -307,11 +320,14 @@ def get_system_info() -> str:
 
 def analyze_screen(question: str = "Describe what is currently visible on the screen briefly.") -> str:
     """Capture the current screen and analyze it with Groq Vision."""
+    pg = _get_pyautogui()
+    if pg is None:
+        return "Screen vision sirf local PC par kaam karta hai."
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         return "Screen analyze karne ke liye GROQ_API_KEY chahiye."
     try:
-        screenshot = pyautogui.screenshot()
+        screenshot = pg.screenshot()
         screenshot.thumbnail((1280, 720))
         buf = BytesIO()
         screenshot.save(buf, format="JPEG", quality=80)
@@ -366,26 +382,30 @@ def send_whatsapp(contact: str = "", message: str = "") -> str:
     if len(digits) == 10:
         digits = "91" + digits
 
+    pg = _get_pyautogui()
+    if pg is None:
+        return "WhatsApp automation sirf local PC par kaam karta hai."
+
     try:
         if len(digits) >= 10:
             encoded = urllib.parse.quote(message.strip())
             webbrowser.open(f"whatsapp://send?phone={digits}&text={encoded}")
             time.sleep(3.5)
-            pyautogui.press("enter")
+            pg.press("enter")
             return f"WhatsApp message {contact} ko bhej diya hai: {message.strip()}"
 
         # Fallback: search contact by name inside WhatsApp Desktop
         os.system("start whatsapp:")
         time.sleep(2.5)
-        pyautogui.hotkey("ctrl", "f")
+        pg.hotkey("ctrl", "f")
         time.sleep(0.5)
-        pyautogui.write(contact.strip(), interval=0.04)
+        pg.write(contact.strip(), interval=0.04)
         time.sleep(1.2)
-        pyautogui.press("enter")
+        pg.press("enter")
         time.sleep(0.8)
-        pyautogui.write(message.strip(), interval=0.03)
+        pg.write(message.strip(), interval=0.03)
         time.sleep(0.4)
-        pyautogui.press("enter")
+        pg.press("enter")
         return f"WhatsApp par {contact} ko message bhej diya hai: {message.strip()}"
     except Exception as e:
         return f"WhatsApp message bhejne mein error aaya: {e}"

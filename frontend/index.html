@@ -294,6 +294,9 @@
             </div>
 
             <div class="flex items-center gap-2">
+                <button id="settings-btn" onclick="toggleSettings()" class="hidden px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-zinc-200 transition">
+                    Backend URL
+                </button>
                 <button id="header-wake-btn" onclick="toggleSleep()" class="px-3 py-1.5 rounded-xl bg-violet-600/20 hover:bg-violet-600/35 border border-violet-500/35 text-xs font-medium text-violet-200 transition">
                     Wake Nova
                 </button>
@@ -304,6 +307,13 @@
                 </div>
             </div>
         </header>
+
+        <!-- Cloud Backend URL Settings -->
+        <div id="settings-bar" class="hidden mx-4 sm:mx-6 mt-3 px-4 py-2.5 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs flex flex-wrap items-center gap-2">
+            <span class="text-zinc-400">Backend URL:</span>
+            <input id="api-base-input" type="text" placeholder="https://nova-ai-9hz3.onrender.com" class="flex-1 min-w-[180px] bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-white outline-none" />
+            <button onclick="saveApiBase()" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-medium">Save</button>
+        </div>
 
         <!-- Due Reminder Banner -->
         <div id="reminder-banner" class="hidden mx-4 sm:mx-6 mt-3 px-4 py-2.5 rounded-xl bg-violet-600/20 border border-violet-500/35 text-xs text-violet-100 flex items-center justify-between">
@@ -440,7 +450,33 @@
 
         const DEFAULT_RENDER_URL = "https://nova-ai-9hz3.onrender.com";
         const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname);
-        const apiBase = isLocal ? "" : (localStorage.getItem("nova_api_base") || DEFAULT_RENDER_URL);
+        let apiBase = isLocal ? "" : (localStorage.getItem("nova_api_base") || DEFAULT_RENDER_URL);
+
+        if (!isLocal) {
+            document.getElementById("settings-btn").classList.remove("hidden");
+            document.getElementById("header-wake-btn").classList.add("hidden");
+            document.getElementById("api-base-input").value = apiBase;
+        }
+
+        function toggleSettings() {
+            document.getElementById("settings-bar").classList.toggle("hidden");
+        }
+
+        function saveApiBase() {
+            const val = document.getElementById("api-base-input").value.trim().replace(/\/$/, "");
+            apiBase = val || DEFAULT_RENDER_URL;
+            localStorage.setItem("nova_api_base", apiBase);
+            showToast("Backend URL updated!");
+            fetchStatus();
+        }
+
+        function speakInBrowser(text) {
+            if (!isLocal && "speechSynthesis" in window && text) {
+                const utter = new SpeechSynthesisUtterance(text);
+                utter.lang = "en-IN";
+                window.speechSynthesis.speak(utter);
+            }
+        }
 
         let currentSidebarTab = "notes";
         let latestData = { notes: [], reminders: [], facts: {} };
@@ -578,9 +614,13 @@
         async function fetchStatus() {
             try {
                 const res = await fetch(`${apiBase}/api/status`);
+                if (!res.ok) {
+                    document.getElementById("status-label").textContent = "backend error " + res.status;
+                    return;
+                }
                 applyState(await res.json());
             } catch (err) {
-                console.error("Status error:", err);
+                document.getElementById("status-label").textContent = "offline";
             }
         }
 
@@ -612,11 +652,21 @@
             scrollToBottom();
 
             try {
-                await fetch(`${apiBase}/api/command`, {
+                const res = await fetch(`${apiBase}/api/command`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ text }),
                 });
+                if (!res.ok) {
+                    showToast("Backend error: " + res.status);
+                } else {
+                    const data = await res.json();
+                    if (data && data.reply) {
+                        speakInBrowser(data.reply);
+                    }
+                }
+            } catch (err) {
+                showToast("Cannot reach backend server.");
             } finally {
                 sending = false;
                 document.getElementById("send-btn").disabled = false;
