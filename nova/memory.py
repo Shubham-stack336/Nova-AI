@@ -288,3 +288,6 @@ def mark_reminder_triggered(reminder_id: int) -> None:
     with _get_connection() as conn:
         conn.execute("UPDATE reminders SET triggered = 1 WHERE id = ?", (reminder_id,))
         conn.commit()
+
+
+init_db()

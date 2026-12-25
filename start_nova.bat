@@ -24,6 +24,8 @@ if not exist ".env" (
     )
 )
 
+powershell -NoProfile -Command "$pids = (Get-NetTCPConnection -LocalPort 8000 -State Listen -ErrorAction SilentlyContinue).OwningProcess | Select-Object -Unique; if ($pids) { Stop-Process -Id $pids -Force }" >nul 2>&1
+
 echo Starting Nova (Backend + React UI + Voice)...
 ".\venv\Scripts\python.exe" server.py
 pause

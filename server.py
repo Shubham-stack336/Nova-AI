@@ -24,6 +24,7 @@ from nova.memory import (
     get_all_facts,
     get_due_reminders,
     get_recent_messages,
+    init_db,
     list_notes,
     list_reminders,
     mark_reminder_triggered,
@@ -315,6 +316,7 @@ def reminder_loop() -> None:
 async def lifespan(app: FastAPI):
     global brain, brain_error, main_loop
     main_loop = asyncio.get_running_loop()
+    init_db()
     try:
         brain = NovaBrain()
     except Exception as e:
