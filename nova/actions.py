@@ -1,13 +1,23 @@
+import base64
+import ctypes
 from datetime import datetime
+import email
+from email.header import decode_header
+from email.message import EmailMessage
+import imaplib
+from io import BytesIO
 import os
 from pathlib import Path
+import shutil
+import smtplib
 import subprocess
+import time
 import urllib.parse
 import webbrowser
+from groq import Groq
 import pyautogui
-from nova.memory import add_note, add_reminder, list_notes, list_reminders
+from nova.memory import add_note, add_reminder, get_all_facts, list_notes, list_reminders, save_fact as db_save_fact
 import re
-import urllib.parse
 import urllib.request
 
 
@@ -23,6 +33,9 @@ APP_ALLOWLIST = {
     "chrome": ("chrome.exe", "chrome.exe"),
     "edge": ("msedge.exe", "msedge.exe"),
     "vscode": ("code", "Code.exe"),
+    "whatsapp": ("start whatsapp:", "WhatsApp.exe"),
+    "mail": ("start https://mail.google.com", "chrome.exe"),
+    "gmail": ("start https://mail.google.com", "chrome.exe"),
 }
 
 WEBSITE_ALLOWLIST = {
@@ -30,6 +43,8 @@ WEBSITE_ALLOWLIST = {
     "google": "https://www.google.com",
     "github": "https://github.com",
     "gmail": "https://mail.google.com",
+    "mail": "https://mail.google.com",
+    "whatsapp": "https://web.whatsapp.com",
     "chatgpt": "https://chatgpt.com",
 }
 
@@ -47,7 +62,10 @@ def open_app(app: str = "") -> str:
         return f"Main abhi sirf yeh apps khol sakti hoon: {supported}."
     launch_cmd, _ = APP_ALLOWLIST[key]
     try:
-        subprocess.Popen(launch_cmd, shell=True)
+        if launch_cmd.startswith("start "):
+            os.system(launch_cmd)
+        else:
+            subprocess.Popen(launch_cmd, shell=True)
         return f"{key} khol diya hai."
     except Exception as e:
         return f"{key} kholne mein error aaya: {e}"
@@ -226,6 +244,244 @@ def get_reminders() -> str:
     return "Aapke reminders hain: " + ". ".join(items)
 
 
+def save_fact(key: str = "", value: str = "") -> str:
+    if not key.strip() or not value.strip():
+        return "Mujhe samajh nahi aaya kya yaad rakhna hai."
+    db_save_fact(key.strip(), value.strip())
+    return f"Yaad rakh liya: {key.strip()} = {value.strip()}."
+
+
+def get_system_info() -> str:
+    """Return RAM, disk, and battery status on Windows without extra dependencies."""
+    parts: list[str] = []
+    try:
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [
+                ("dwLength", ctypes.c_ulong),
+                ("dwMemoryLoad", ctypes.c_ulong),
+                ("ullTotalPhys", ctypes.c_ulonglong),
+                ("ullAvailPhys", ctypes.c_ulonglong),
+                ("ullTotalPageFile", ctypes.c_ulonglong),
+                ("ullAvailPageFile", ctypes.c_ulonglong),
+                ("ullTotalVirtual", ctypes.c_ulonglong),
+                ("ullAvailVirtual", ctypes.c_ulonglong),
+                ("sullAvailExtendedVirtual", ctypes.c_ulonglong),
+            ]
+
+        mem = MEMORYSTATUSEX(dwLength=ctypes.sizeof(MEMORYSTATUSEX))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
+            total_gb = mem.ullTotalPhys / (1024 ** 3)
+            avail_gb = mem.ullAvailPhys / (1024 ** 3)
+            parts.append(f"RAM {mem.dwMemoryLoad}% used ({avail_gb:.1f} GB free of {total_gb:.1f} GB)")
+    except Exception:
+        pass
+
+    try:
+        usage = shutil.disk_usage(".")
+        free_gb = usage.free / (1024 ** 3)
+        total_gb = usage.total / (1024 ** 3)
+        parts.append(f"Disk {free_gb:.1f} GB free of {total_gb:.1f} GB")
+    except Exception:
+        pass
+
+    try:
+        class SYSTEM_POWER_STATUS(ctypes.Structure):
+            _fields_ = [
+                ("ACLineStatus", ctypes.c_byte),
+                ("BatteryFlag", ctypes.c_byte),
+                ("BatteryLifePercent", ctypes.c_byte),
+                ("SystemStatusFlag", ctypes.c_byte),
+                ("BatteryLifeTime", ctypes.c_ulong),
+                ("BatteryFullLifeTime", ctypes.c_ulong),
+            ]
+
+        pwr = SYSTEM_POWER_STATUS()
+        if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(pwr)) and pwr.BatteryLifePercent <= 100:
+            charging = "charging" if pwr.ACLineStatus == 1 else "on battery"
+            parts.append(f"Battery {pwr.BatteryLifePercent}% ({charging})")
+    except Exception:
+        pass
+
+    return "System status: " + ", ".join(parts) + "." if parts else "System info abhi available nahi hai."
+
+
+def analyze_screen(question: str = "Describe what is currently visible on the screen briefly.") -> str:
+    """Capture the current screen and analyze it with Groq Vision."""
+    api_key = os.getenv("GROQ_API_KEY")
+    if not api_key:
+        return "Screen analyze karne ke liye GROQ_API_KEY chahiye."
+    try:
+        screenshot = pyautogui.screenshot()
+        screenshot.thumbnail((1280, 720))
+        buf = BytesIO()
+        screenshot.save(buf, format="JPEG", quality=80)
+        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+
+        client = Groq(api_key=api_key)
+        resp = client.chat.completions.create(
+            model="meta-llama/llama-4-scout-17b-16e-instruct",
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": f"Answer briefly in 1-3 plain sentences (no markdown): {question}"},
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                    ],
+                }
+            ],
+            temperature=0.2,
+            max_tokens=220,
+        )
+        return (resp.choices[0].message.content or "").strip() or "Screen analyze ho gayi."
+    except Exception as e:
+        return f"Screen analyze karne mein error aaya: {e}"
+
+
+def _resolve_contact_value(contact: str, kind: str) -> str:
+    """Resolve a contact name from saved facts (e.g. rahul_phone, rahul_email) or direct value."""
+    raw = contact.strip()
+    if not raw:
+        return ""
+    facts = get_all_facts()
+    key_base = raw.lower().replace(" ", "_")
+    candidates = [
+        key_base,
+        f"{key_base}_{kind}",
+        f"{kind}_{key_base}",
+        f"whatsapp_{key_base}" if kind == "phone" else f"mail_{key_base}",
+    ]
+    for cand in candidates:
+        if cand in facts:
+            return facts[cand].strip()
+    return raw
+
+
+def send_whatsapp(contact: str = "", message: str = "") -> str:
+    """Open WhatsApp chat for contact/number and send message."""
+    if not contact.strip() or not message.strip():
+        return "WhatsApp message bhejne ke liye contact/number aur message dono batayein."
+
+    resolved = _resolve_contact_value(contact, "phone")
+    digits = re.sub(r"\D", "", resolved)
+    if len(digits) == 10:
+        digits = "91" + digits
+
+    try:
+        if len(digits) >= 10:
+            encoded = urllib.parse.quote(message.strip())
+            webbrowser.open(f"whatsapp://send?phone={digits}&text={encoded}")
+            time.sleep(3.5)
+            pyautogui.press("enter")
+            return f"WhatsApp message {contact} ko bhej diya hai: {message.strip()}"
+
+        # Fallback: search contact by name inside WhatsApp Desktop
+        os.system("start whatsapp:")
+        time.sleep(2.5)
+        pyautogui.hotkey("ctrl", "f")
+        time.sleep(0.5)
+        pyautogui.write(contact.strip(), interval=0.04)
+        time.sleep(1.2)
+        pyautogui.press("enter")
+        time.sleep(0.8)
+        pyautogui.write(message.strip(), interval=0.03)
+        time.sleep(0.4)
+        pyautogui.press("enter")
+        return f"WhatsApp par {contact} ko message bhej diya hai: {message.strip()}"
+    except Exception as e:
+        return f"WhatsApp message bhejne mein error aaya: {e}"
+
+
+def check_whatsapp() -> str:
+    """Open WhatsApp and summarize who sent recent/unread messages via Screen Vision."""
+    try:
+        os.system("start whatsapp:")
+        time.sleep(3.0)
+        return analyze_screen(
+            "Check the WhatsApp window and tell me clearly which contacts have unread or latest messages and what the latest message says."
+        )
+    except Exception as e:
+        return f"WhatsApp check karne mein error aaya: {e}"
+
+
+def _decode_mime_header(value: str) -> str:
+    if not value:
+        return ""
+    parts = decode_header(value)
+    decoded = []
+    for text, charset in parts:
+        if isinstance(text, bytes):
+            decoded.append(text.decode(charset or "utf-8", errors="replace"))
+        else:
+            decoded.append(text)
+    return "".join(decoded).strip()
+
+
+def send_email(to: str = "", subject: str = "Message from Nova AI", body: str = "") -> str:
+    """Send an email using EMAIL_ADDRESS and EMAIL_APP_PASSWORD from .env."""
+    sender = os.getenv("EMAIL_ADDRESS", "").strip()
+    password = os.getenv("EMAIL_APP_PASSWORD", "").strip()
+    smtp_server = os.getenv("EMAIL_SMTP_SERVER", "smtp.gmail.com").strip()
+    if not sender or not password:
+        return "Email bhejne ke liye .env file mein EMAIL_ADDRESS aur EMAIL_APP_PASSWORD add karein."
+
+    recipient = _resolve_contact_value(to, "email")
+    if "@" not in recipient:
+        return f"Mujhe {to} ka email address nahi mila. Pehle bolein: Remember {to} email is <email@example.com>."
+    if not body.strip():
+        return "Email mein kya likhna hai?"
+
+    try:
+        msg = EmailMessage()
+        msg["From"] = sender
+        msg["To"] = recipient
+        msg["Subject"] = subject.strip() or "Message from Nova AI"
+        msg.set_content(body.strip())
+
+        with smtplib.SMTP_SSL(smtp_server, 465, timeout=15) as server:
+            server.login(sender, password)
+            server.send_message(msg)
+        return f"Email {recipient} ko bhej diya hai."
+    except Exception as e:
+        return f"Email bhejne mein error aaya: {e}"
+
+
+def check_emails(limit: int = 5) -> str:
+    """Check recent/unread emails from inbox using IMAP."""
+    sender = os.getenv("EMAIL_ADDRESS", "").strip()
+    password = os.getenv("EMAIL_APP_PASSWORD", "").strip()
+    imap_server = os.getenv("EMAIL_IMAP_SERVER", "imap.gmail.com").strip()
+    if not sender or not password:
+        return "Emails check karne ke liye .env file mein EMAIL_ADDRESS aur EMAIL_APP_PASSWORD add karein."
+
+    try:
+        with imaplib.IMAP4_SSL(imap_server) as mail:
+            mail.login(sender, password)
+            mail.select("INBOX")
+            _, data = mail.search(None, "UNSEEN")
+            ids = data[0].split()
+            label = "unread"
+            if not ids:
+                _, data = mail.search(None, "ALL")
+                ids = data[0].split()
+                label = "recent"
+            if not ids:
+                return "Aapke inbox mein koi email nahi hai."
+
+            latest_ids = ids[-limit:]
+            summaries = []
+            for msg_id in reversed(latest_ids):
+                _, msg_data = mail.fetch(msg_id, "(RFC822.HEADER)")
+                raw_header = msg_data[0][1]
+                parsed = email.message_from_bytes(raw_header)
+                from_hdr = _decode_mime_header(parsed.get("From", "Unknown"))
+                subj_hdr = _decode_mime_header(parsed.get("Subject", "(No Subject)"))
+                summaries.append(f"{from_hdr} — {subj_hdr}")
+
+            return f"Aapke {len(summaries)} {label} emails hain: " + "; ".join(summaries)
+    except Exception as e:
+        return f"Emails check karne mein error aaya: {e}"
+
+
 ALLOWED_ACTIONS = {
     "open_app": open_app,
     "close_app": close_app,
@@ -234,6 +490,8 @@ ALLOWED_ACTIONS = {
     "search_youtube": search_youtube,
     "control_volume": control_volume,
     "take_screenshot": take_screenshot,
+    "analyze_screen": analyze_screen,
+    "get_system_info": get_system_info,
     "create_folder": create_folder,
     "create_file": create_file,
     "delete_file": delete_file,
@@ -243,6 +501,11 @@ ALLOWED_ACTIONS = {
     "get_notes": get_notes,
     "save_reminder": save_reminder,
     "get_reminders": get_reminders,
+    "save_fact": save_fact,
+    "send_whatsapp": send_whatsapp,
+    "check_whatsapp": check_whatsapp,
+    "send_email": send_email,
+    "check_emails": check_emails,
     "write_code": write_code,
     "play_youtube": play_youtube,
 }

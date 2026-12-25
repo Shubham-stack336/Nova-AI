@@ -2,31 +2,40 @@ import json
 import os
 from dotenv import load_dotenv
 from groq import Groq
-from nova.memory import get_recent_messages, init_db, save_message
+from nova.memory import (
+    get_all_facts,
+    get_recent_messages,
+    init_db,
+    save_message,
+    search_memory,
+)
 
 load_dotenv()
 
 SYSTEM_PROMPT = """
-You are Nova, a friendly AI voice assistant running on the user's Windows PC.
+You are Nova, a smart, friendly AI voice assistant running on the user's Windows PC.
 You MUST always reply with a valid JSON object (no extra text outside JSON) with this exact structure:
 {
-  "action": "<action_name>",
-  "params": {},
+  "actions": [
+    {"action": "<action_name>", "params": {}}
+  ],
   "reply": "<spoken reply in user's language>"
 }
 
-Allowed values for "action":
+Allowed values for "action" inside "actions":
 - "chat": Normal Q&A, coding help, greetings, general conversation.
 - "clarify": When the user's command is unclear or missing details (ask a short question in "reply").
-- "unsupported": When the user asks for a real-world/PC task you cannot do (e.g. sending WhatsApp/emails, ordering food, spending money). Set "reply" to: "I can't do this yet. To add this feature, write a new function in nova/actions.py and register it in ALLOWED_ACTIONS."
-- "open_app": params {"app": "<notepad|calculator|paint|cmd|explorer|chrome|edge|vscode>"}
-- "close_app": params {"app": "<notepad|calculator|paint|cmd|explorer|chrome|edge|vscode>"}
-- "open_website": params {"site": "<youtube|google|github|gmail|chatgpt|domain>"}
+- "unsupported": When the user asks for a real-world/PC task you cannot do (e.g. ordering food, spending money). Set "reply" to: "I can't do this yet. To add this feature, write a new function in nova/actions.py and register it in ALLOWED_ACTIONS."
+- "open_app": params {"app": "<notepad|calculator|paint|cmd|explorer|chrome|edge|vscode|whatsapp|mail|gmail>"}
+- "close_app": params {"app": "<notepad|calculator|paint|cmd|explorer|chrome|edge|vscode|whatsapp>"}
+- "open_website": params {"site": "<youtube|google|github|gmail|mail|whatsapp|chatgpt|domain>"}
 - "search_google": params {"query": "<search text>"}
-- - "search_youtube": params {"query": "<search text>"} (Use when user says search on YouTube / YouTube par search karo / YouTube par dikhao.)
-- "play_youtube": params {"query": "<video or song name>"} (Use when user says play on YouTube / YouTube par chalao / YouTube par first episode ya video lagao.)
+- "search_youtube": params {"query": "<search text>"}
+- "play_youtube": params {"query": "<video or song name>"}
 - "control_volume": params {"action": "<up|down|mute>"}
 - "take_screenshot": params {}
+- "analyze_screen": params {"question": "<what the user wants to know about the current screen>"}
+- "get_system_info": params {}
 - "create_folder": params {"name": "<folder_name>"}
 - "create_file": params {"name": "<file_name>", "content": "<optional_text>"}
 - "delete_file": params {"name": "<file_name>"}
@@ -34,14 +43,23 @@ Allowed values for "action":
 - "get_time_date": params {}
 - "save_note": params {"content": "<note text>"}
 - "get_notes": params {}
-- "save_reminder": params {"text": "<reminder text>", "time": "<optional time>"}
+- "save_reminder": params {"text": "<reminder text>", "time": "<optional time like '5:30 PM' or 'in 5 minutes'>"}
 - "get_reminders": params {}
+- "save_fact": params {"key": "<fact name like user_name, city, rahul_phone, rahul_email>", "value": "<fact value>"}
+- "send_whatsapp": params {"contact": "<contact name or phone number>", "message": "<message text>"}
+- "check_whatsapp": params {} (Use when user asks to check WhatsApp messages / kis ka message aaya.)
+- "send_email": params {"to": "<contact name or email>", "subject": "<short subject>", "body": "<email body>"}
+- "check_emails": params {} (Use when user asks to check emails / kis ka mail aaya.)
+- "write_code": params {"filename": "<e.g. app.py or index.html>", "code": "<clean working code>"}
+
+Multi-step rule:
+- If the user asks for multiple tasks in one sentence (e.g., "save a note and set a reminder", "open chrome and search youtube"), include multiple items in "actions" in order.
 
 Rules for "reply":
 1. Match the user's language (English -> simple English; Hinglish/Hindi -> natural Hinglish in Roman letters).
 2. Keep "reply" short (1-3 sentences) and plain text (no ** or # markdown).
 3. For actions, keep "reply" short like "Saving your note." or "Note save kar rahi hoon."
-- "write_code": params {"filename": "<e.g. app.py or index.html>", "code": "<clean working code>"} (Keep "reply" as a short 1-2 line voice summary of what the code does.)
+4. Use remembered facts and memory snippets naturally when relevant.
 """.strip()
 
 
@@ -56,7 +74,6 @@ class NovaBrain:
         self.client = Groq(api_key=api_key)
         self.model = self._pick_model()
         print(f"(Using Groq model: {self.model})")
-        # Startup par SQLite se pichli 10 baatein load karo
         self.history: list[dict[str, str]] = get_recent_messages(limit=10)
 
     def _pick_model(self) -> str:
@@ -79,28 +96,69 @@ class NovaBrain:
             pass
         return "llama-3.1-8b-instant"
 
+    def _build_memory_context(self, user_text: str) -> str:
+        parts: list[str] = []
+        facts = get_all_facts()
+        if facts:
+            fact_lines = ", ".join(f"{k}={v}" for k, v in facts.items())
+            parts.append(f"Known user facts: {fact_lines}")
+        recalled = search_memory(user_text, limit=4)
+        if recalled:
+            parts.append("Relevant past memory:\n" + "\n".join(recalled))
+        return "\n".join(parts)
+
+    def _normalize_actions(self, data: dict) -> list[dict]:
+        raw_actions = data.get("actions")
+        if isinstance(raw_actions, list) and raw_actions:
+            normalized = []
+            for item in raw_actions:
+                if isinstance(item, dict):
+                    normalized.append({
+                        "action": str(item.get("action", "chat")).strip() or "chat",
+                        "params": item.get("params") if isinstance(item.get("params"), dict) else {},
+                    })
+            if normalized:
+                return normalized
+        return [{
+            "action": str(data.get("action", "chat")).strip() or "chat",
+            "params": data.get("params") if isinstance(data.get("params"), dict) else {},
+        }]
+
     def think(self, user_text: str) -> dict:
         self.history.append({"role": "user", "content": user_text})
         save_message("user", user_text)
-        messages = [{"role": "system", "content": SYSTEM_PROMPT}, *self.history[-10:]]
+
+        memory_context = self._build_memory_context(user_text)
+        system_content = SYSTEM_PROMPT
+        if memory_context:
+            system_content = f"{SYSTEM_PROMPT}\n\n[Long-Term Memory Context]\n{memory_context}"
+
+        messages = [{"role": "system", "content": system_content}, *self.history[-10:]]
 
         try:
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=messages,
-                temperature=0.3,
-                response_format={"type": "json_object"},
-            )
+            create_kwargs: dict = {
+                "model": self.model,
+                "messages": messages,
+                "temperature": 0.3,
+                "max_tokens": 350,
+                "response_format": {"type": "json_object"},
+            }
+            if "gpt-oss" in self.model:
+                create_kwargs["reasoning_effort"] = "low"
+
+            response = self.client.chat.completions.create(**create_kwargs)
             raw = (response.choices[0].message.content or "").strip()
             data = json.loads(raw)
 
+            actions = self._normalize_actions(data)
             reply = str(data.get("reply", "")).strip() or "Okay."
             self.history.append({"role": "assistant", "content": reply})
             save_message("assistant", reply)
 
             return {
-                "action": str(data.get("action", "chat")).strip(),
-                "params": data.get("params") if isinstance(data.get("params"), dict) else {},
+                "action": actions[0]["action"],
+                "params": actions[0]["params"],
+                "actions": actions,
                 "reply": reply,
             }
         except Exception as e:
@@ -108,5 +166,6 @@ class NovaBrain:
             return {
                 "action": "chat",
                 "params": {},
+                "actions": [{"action": "chat", "params": {}}],
                 "reply": "Sorry, mujhe samajhne mein dikkat aayi. Kya aap dubara bol sakte hain?",
             }

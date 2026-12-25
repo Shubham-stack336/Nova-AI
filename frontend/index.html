@@ -1,871 +1,720 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Nova AI — Voice-First Assistant</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
-  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
-  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-  <style>
-    :root {
-      --bg-base: #060714;
-      --bg-card: rgba(15, 18, 40, 0.74);
-      --border-subtle: rgba(255, 255, 255, 0.08);
-      --text-primary: #f8fafc;
-      --text-secondary: #94a3b8;
-      --accent-purple: #7c3aed;
-      --accent-cyan: #22d3ee;
-      --accent-blue: #3b82f6;
-    }
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nova AI — Intelligent Assistant</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest"></script>
 
-    * {
-      box-sizing: border-box;
-      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
-    }
+    <style>
+        :root {
+            --bg-obsidian: #09090d;
+            --surface-glass: rgba(18, 18, 26, 0.72);
+            --border-subtle: rgba(255, 255, 255, 0.08);
+            --border-glow: rgba(139, 92, 246, 0.45);
+        }
 
-    html, body {
-      margin: 0;
-      padding: 0;
-      min-height: 100vh;
-      background-color: var(--bg-base);
-      color: var(--text-primary);
-      overflow-x: hidden;
-    }
+        * { box-sizing: border-box; }
 
-    body::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      background-image:
-        linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-        linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
-      background-size: 44px 44px;
-      pointer-events: none;
-      z-index: 0;
-    }
+        body {
+            font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+            background-color: var(--bg-obsidian);
+            color: #f3f4f6;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+        }
 
-    body::after {
-      content: "";
-      position: fixed;
-      top: -20%;
-      left: 50%;
-      transform: translateX(-50%);
-      width: 900px;
-      height: 520px;
-      background: radial-gradient(
-        ellipse at center,
-        rgba(124, 58, 237, 0.24) 0%,
-        rgba(34, 211, 238, 0.12) 45%,
-        transparent 75%
-      );
-      filter: blur(60px);
-      pointer-events: none;
-      z-index: 0;
-    }
+        .ambient-bg {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 0;
+            overflow: hidden;
+        }
 
-    .app-shell {
-      position: relative;
-      z-index: 1;
-      max-width: 1160px;
-      margin: 0 auto;
-      padding: 20px 20px 40px;
-    }
+        .glow-orb-top {
+            position: absolute;
+            top: -180px;
+            right: -120px;
+            width: 680px;
+            height: 680px;
+            background: radial-gradient(circle, rgba(139, 92, 246, 0.24) 0%, rgba(79, 70, 229, 0.12) 40%, transparent 70%);
+            filter: blur(80px);
+            animation: driftGlow 14s ease-in-out infinite alternate;
+        }
 
-    /* Floating Glass Navbar */
-    .navbar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 12px 18px;
-      border-radius: 18px;
-      background: rgba(12, 14, 32, 0.8);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      border: 1px solid var(--border-subtle);
-      box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
-      margin-bottom: 24px;
-      gap: 16px;
-      flex-wrap: wrap;
-    }
+        .glow-orb-center {
+            position: absolute;
+            top: 15%;
+            left: 35%;
+            width: 520px;
+            height: 420px;
+            background: radial-gradient(circle, rgba(168, 85, 247, 0.14) 0%, rgba(56, 189, 248, 0.05) 50%, transparent 75%);
+            filter: blur(95px);
+            animation: driftGlow 18s ease-in-out infinite alternate-reverse;
+        }
 
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      text-decoration: none;
-      color: var(--text-primary);
-    }
+        .light-ray {
+            position: absolute;
+            top: -220px;
+            right: 8%;
+            width: 260px;
+            height: 850px;
+            background: linear-gradient(180deg, rgba(192, 132, 252, 0.18) 0%, rgba(129, 140, 248, 0.06) 45%, transparent 100%);
+            transform: rotate(28deg);
+            filter: blur(42px);
+            opacity: 0.7;
+        }
 
-    .brand-icon {
-      width: 38px;
-      height: 38px;
-      border-radius: 11px;
-      background: rgba(15, 23, 42, 0.9);
-      border: 1px solid rgba(56, 189, 248, 0.4);
-      display: grid;
-      place-items: center;
-      box-shadow: 0 0 18px rgba(34, 211, 238, 0.25);
-    }
+        @keyframes driftGlow {
+            0% { transform: translate(0, 0) scale(1); }
+            100% { transform: translate(-35px, 25px) scale(1.08); }
+        }
 
-    .brand-name {
-      font-size: 19px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-    }
+        .glass-panel {
+            background: rgba(15, 15, 22, 0.78);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid var(--border-subtle);
+        }
 
-    .brand-name span {
-      background: linear-gradient(90deg, #60a5fa, #22d3ee);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
+        .glass-card {
+            background: rgba(255, 255, 255, 0.03);
+            border: 1px solid rgba(255, 255, 255, 0.07);
+            backdrop-filter: blur(12px);
+            transition: all 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+        }
 
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 24px;
-      color: var(--text-secondary);
-      font-size: 14px;
-      font-weight: 500;
-    }
+        .glass-card:hover {
+            background: rgba(139, 92, 246, 0.08);
+            border-color: rgba(167, 139, 250, 0.35);
+            transform: translateY(-3px);
+            box-shadow: 0 12px 30px -10px rgba(139, 92, 246, 0.22);
+        }
 
-    .nav-links a {
-      color: inherit;
-      text-decoration: none;
-      transition: color 0.2s ease;
-    }
+        .echo-orb-wrap {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
 
-    .nav-links a:hover {
-      color: var(--text-primary);
-    }
+        .echo-orb {
+            position: relative;
+            border-radius: 50%;
+            background:
+                radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.15) 28%, transparent 55%),
+                radial-gradient(circle at 75% 75%, rgba(56, 189, 248, 0.85) 0%, transparent 55%),
+                radial-gradient(circle at 22% 78%, rgba(192, 132, 252, 0.95) 0%, transparent 58%),
+                linear-gradient(135deg, #a78bfa 0%, #6366f1 50%, #38bdf8 100%);
+            box-shadow:
+                inset -8px -8px 20px rgba(49, 46, 129, 0.7),
+                inset 8px 8px 20px rgba(255, 255, 255, 0.45),
+                0 0 38px rgba(139, 92, 246, 0.55),
+                0 0 75px rgba(99, 102, 241, 0.28);
+            animation: floatOrb 5.5s ease-in-out infinite;
+        }
 
-    .nav-actions {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
+        .echo-orb-ring {
+            position: absolute;
+            inset: -7px;
+            border-radius: 50%;
+            border: 1px solid rgba(196, 181, 253, 0.35);
+            border-top-color: rgba(255, 255, 255, 0.8);
+            border-right-color: rgba(56, 189, 248, 0.65);
+            animation: spinRing 7s linear infinite;
+            pointer-events: none;
+        }
 
-    .status-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 7px 14px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--border-subtle);
-    }
+        .echo-orb-mini {
+            border-radius: 50%;
+            background:
+                radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.9) 0%, transparent 50%),
+                linear-gradient(135deg, #c084fc 0%, #6366f1 55%, #38bdf8 100%);
+            box-shadow: 0 0 14px rgba(139, 92, 246, 0.6);
+        }
 
-    .status-dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-    }
+        @keyframes floatOrb {
+            0%, 100% { transform: translateY(0px) scale(1); }
+            50% { transform: translateY(-7px) scale(1.03); }
+        }
 
-    .status-pill.sleeping .status-dot { background: #64748b; }
-    .status-pill.starting .status-dot { background: #f59e0b; }
-    .status-pill.cloud .status-dot { background: #a855f7; box-shadow: 0 0 10px #a855f7; }
-    .status-pill.listening .status-dot {
-      background: #22d3ee;
-      box-shadow: 0 0 10px #22d3ee;
-      animation: pulse 1.4s infinite;
-    }
-    .status-pill.speaking .status-dot {
-      background: #a855f7;
-      box-shadow: 0 0 10px #a855f7;
-      animation: pulse 1s infinite;
-    }
+        @keyframes spinRing {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+        }
 
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.4); opacity: 0.65; }
-    }
+        .pro-card {
+            position: relative;
+            background: rgba(18, 16, 28, 0.92);
+            border-radius: 16px;
+            overflow: hidden;
+        }
+        .pro-card::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            padding: 1px;
+            border-radius: 16px;
+            background: linear-gradient(135deg, rgba(192,132,252,0.55), rgba(56,189,248,0.25), rgba(255,255,255,0.08));
+            -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+            -webkit-mask-composite: xor;
+            mask-composite: exclude;
+            pointer-events: none;
+        }
 
-    .btn-gradient {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 10px 18px;
-      border: none;
-      border-radius: 12px;
-      background: linear-gradient(90deg, #7c3aed 0%, #3b82f6 50%, #06b6d4 100%);
-      color: #fff;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-      box-shadow: 0 4px 20px rgba(56, 189, 248, 0.28);
-      transition: transform 0.15s ease, box-shadow 0.2s ease, opacity 0.2s ease;
-    }
+        .input-shell {
+            background: rgba(18, 18, 26, 0.85);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(22px);
+            transition: border-color 0.25s ease, box-shadow 0.25s ease;
+        }
+        .input-shell:focus-within {
+            border-color: rgba(167, 139, 250, 0.55);
+            box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.25), 0 0 32px rgba(139, 92, 246, 0.2);
+        }
 
-    .btn-gradient:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 6px 26px rgba(56, 189, 248, 0.42);
-    }
+        .typing-dot {
+            animation: dotBounce 1.4s infinite ease-in-out both;
+        }
+        .typing-dot:nth-child(1) { animation-delay: -0.32s; }
+        .typing-dot:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes dotBounce {
+            0%, 80%, 100% { transform: scale(0.55); opacity: 0.35; }
+            40% { transform: scale(1); opacity: 1; }
+        }
 
-    .btn-gradient:disabled {
-      opacity: 0.6;
-      cursor: not-allowed;
-      transform: none;
-    }
+        .voice-pulse-ring {
+            position: absolute;
+            border-radius: 50%;
+            border: 1.5px solid rgba(167, 139, 250, 0.55);
+            animation: pulseOut 2.2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+        }
+        .voice-pulse-ring:nth-child(2) {
+            animation-delay: 0.7s;
+        }
+        @keyframes pulseOut {
+            0% { width: 112px; height: 112px; opacity: 0.85; }
+            100% { width: 250px; height: 250px; opacity: 0; }
+        }
 
-    .btn-secondary {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 9px 15px;
-      border-radius: 12px;
-      border: 1px solid var(--border-subtle);
-      background: rgba(255, 255, 255, 0.06);
-      color: #e2e8f0;
-      font-size: 13.5px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: background 0.15s ease, border-color 0.15s ease;
-    }
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 999px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(167, 139, 250, 0.35); }
 
-    .btn-secondary:hover {
-      background: rgba(255, 255, 255, 0.12);
-      border-color: rgba(56, 189, 248, 0.4);
-    }
-
-    .btn-mic {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 11px 16px;
-      border-radius: 12px;
-      border: 1px solid rgba(34, 211, 238, 0.35);
-      background: rgba(16, 185, 129, 0.18);
-      color: #6ee7b7;
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-
-    .btn-mic:hover {
-      background: rgba(16, 185, 129, 0.3);
-      color: #fff;
-    }
-
-    .btn-mic.recording {
-      background: rgba(220, 38, 38, 0.85);
-      border-color: #f87171;
-      color: #fff;
-      box-shadow: 0 0 18px rgba(239, 68, 68, 0.45);
-      animation: pulse 1.2s infinite;
-    }
-
-    .settings-bar {
-      display: flex;
-      gap: 10px;
-      margin-bottom: 20px;
-      align-items: center;
-      font-size: 13px;
-    }
-
-    .settings-bar input {
-      flex: 1;
-      padding: 9px 14px;
-      border-radius: 10px;
-      border: 1px solid var(--border-subtle);
-      background: rgba(6, 8, 22, 0.85);
-      color: #fff;
-      outline: none;
-    }
-
-    /* Hero Banner */
-    .hero {
-      text-align: center;
-      margin-bottom: 26px;
-      padding: 4px 12px;
-    }
-
-    .hero-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 16px;
-      border-radius: 999px;
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid rgba(56, 189, 248, 0.28);
-      color: #7dd3fc;
-      font-size: 12.5px;
-      font-weight: 500;
-      margin-bottom: 14px;
-    }
-
-    .hero-badge-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: #22d3ee;
-      box-shadow: 0 0 8px #22d3ee;
-    }
-
-    .hero h1 {
-      margin: 0 auto 10px;
-      max-width: 780px;
-      font-size: clamp(26px, 4.2vw, 44px);
-      font-weight: 800;
-      line-height: 1.12;
-      letter-spacing: -0.03em;
-    }
-
-    .hero h1 .gradient-text {
-      background: linear-gradient(90deg, #a78bfa 0%, #60a5fa 48%, #22d3ee 100%);
-      -webkit-background-clip: text;
-      -webkit-text-fill-color: transparent;
-    }
-
-    .hero-sub {
-      margin: 0 auto;
-      max-width: 600px;
-      color: var(--text-secondary);
-      font-size: 14.5px;
-      line-height: 1.5;
-    }
-
-    /* Main Workspace Grid */
-    .workspace-grid {
-      display: grid;
-      grid-template-columns: 1.75fr 1fr;
-      gap: 20px;
-      align-items: start;
-    }
-
-    .glass-card {
-      background: var(--bg-card);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid var(--border-subtle);
-      border-radius: 20px;
-      padding: 20px;
-      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
-    }
-
-    .card-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 14px;
-      padding-bottom: 12px;
-      border-bottom: 1px solid var(--border-subtle);
-    }
-
-    .card-title {
-      margin: 0;
-      font-size: 15px;
-      font-weight: 600;
-      color: #e2e8f0;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .count-badge {
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 2px 9px;
-      border-radius: 999px;
-      background: rgba(56, 189, 248, 0.14);
-      color: #7dd3fc;
-      border: 1px solid rgba(56, 189, 248, 0.25);
-    }
-
-    /* Chat Box */
-    .chat-box {
-      height: 400px;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      padding-right: 6px;
-      margin-bottom: 14px;
-    }
-
-    .chat-box::-webkit-scrollbar {
-      width: 6px;
-    }
-    .chat-box::-webkit-scrollbar-thumb {
-      background: rgba(148, 163, 184, 0.25);
-      border-radius: 999px;
-    }
-
-    .empty-chat {
-      margin: auto;
-      text-align: center;
-      color: var(--text-secondary);
-      max-width: 340px;
-      font-size: 14px;
-      line-height: 1.5;
-    }
-
-    .msg {
-      padding: 11px 15px;
-      border-radius: 14px;
-      max-width: 82%;
-      font-size: 14px;
-      line-height: 1.5;
-      word-wrap: break-word;
-    }
-
-    .msg.user {
-      align-self: flex-end;
-      background: linear-gradient(135deg, #6d28d9, #2563eb);
-      color: #fff;
-      border-bottom-right-radius: 4px;
-      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28);
-    }
-
-    .msg.assistant {
-      align-self: flex-start;
-      background: rgba(30, 41, 59, 0.78);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      color: #e2e8f0;
-      border-bottom-left-radius: 4px;
-    }
-
-    .quick-chips {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 12px;
-    }
-
-    .chip {
-      padding: 6px 12px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--border-subtle);
-      color: #cbd5e1;
-      font-size: 12px;
-      cursor: pointer;
-      transition: all 0.15s ease;
-    }
-
-    .chip:hover {
-      background: rgba(56, 189, 248, 0.14);
-      border-color: rgba(56, 189, 248, 0.4);
-      color: #fff;
-    }
-
-    .input-row {
-      display: flex;
-      gap: 10px;
-      align-items: center;
-    }
-
-    .input-row input {
-      flex: 1;
-      padding: 12px 16px;
-      border-radius: 12px;
-      border: 1px solid var(--border-subtle);
-      background: rgba(6, 8, 22, 0.85);
-      color: #fff;
-      font-size: 14px;
-      outline: none;
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
-    }
-
-    .input-row input:focus {
-      border-color: var(--accent-cyan);
-      box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.15);
-    }
-
-    .input-row input::placeholder {
-      color: #64748b;
-    }
-
-    /* Sidebar Cards */
-    .sidebar {
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-    }
-
-    .item-list {
-      list-style: none;
-      padding: 0;
-      margin: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-
-    .item-row {
-      padding: 10px 12px;
-      border-radius: 11px;
-      background: rgba(255, 255, 255, 0.03);
-      border: 1px solid rgba(255, 255, 255, 0.05);
-      font-size: 13.5px;
-      color: #cbd5e1;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .time-tag {
-      font-size: 11px;
-      padding: 3px 8px;
-      border-radius: 999px;
-      background: rgba(168, 85, 247, 0.16);
-      color: #d8b4fe;
-      white-space: nowrap;
-    }
-
-    .empty-text {
-      margin: 0;
-      font-size: 13.5px;
-      color: var(--text-secondary);
-    }
-
-    .voice-hint {
-      font-size: 13px;
-      color: var(--text-secondary);
-      line-height: 1.55;
-      margin: 0;
-    }
-
-    .voice-hint code {
-      background: rgba(56, 189, 248, 0.12);
-      color: #7dd3fc;
-      padding: 2px 6px;
-      border-radius: 6px;
-      font-size: 12px;
-    }
-
-    @media (max-width: 860px) {
-      .workspace-grid {
-        grid-template-columns: 1fr;
-      }
-      .nav-links {
-        display: none;
-      }
-      .chat-box {
-        height: 340px;
-      }
-    }
-  </style>
+        #sidebar {
+            transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1), width 0.3s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+    </style>
 </head>
-<body>
-  <div id="root"></div>
+<body class="h-screen w-screen flex relative">
 
-  <script type="text/babel">
-    const { useState, useEffect, useRef } = React;
+    <!-- Ambient Background Layer -->
+    <div class="ambient-bg">
+        <div class="glow-orb-top"></div>
+        <div class="glow-orb-center"></div>
+        <div class="light-ray"></div>
+    </div>
 
-    // Local par empty ("") rahega; Vercel par apna Render URL daalein (ya UI se set karein)
-    const DEFAULT_RENDER_URL = "https://nova-ai-9hz3.onrender.com";
-    const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+    <!-- Mobile Sidebar Backdrop -->
+    <div id="mobile-backdrop" onclick="toggleMobileSidebar()" class="fixed inset-0 bg-black/60 backdrop-blur-sm z-30 hidden md:hidden"></div>
 
-    const QUICK_PROMPTS = [
-      "What time is it?",
-      "Take a screenshot",
-      "Show my notes",
-      "Show my reminders"
-    ];
-
-    function App() {
-      const [apiBase, setApiBase] = useState(
-        isLocal ? "" : (localStorage.getItem("nova_api_base") || DEFAULT_RENDER_URL)
-      );
-      const [showSettings, setShowSettings] = useState(false);
-      const [status, setStatus] = useState("starting");
-      const [isAwake, setIsAwake] = useState(false);
-      const [messages, setMessages] = useState([]);
-      const [notes, setNotes] = useState([]);
-      const [reminders, setReminders] = useState([]);
-      const [input, setInput] = useState("");
-      const [sending, setSending] = useState(false);
-      const [recording, setRecording] = useState(false);
-      const chatEndRef = useRef(null);
-
-      const fetchStatus = async () => {
-        try {
-          const res = await fetch(`${apiBase}/api/status`);
-          const data = await res.json();
-          setStatus(data.status || "cloud");
-          setIsAwake(Boolean(data.is_awake));
-          setMessages(data.messages || []);
-          setNotes(data.notes || []);
-          setReminders(data.reminders || []);
-        } catch (err) {
-          console.error("Failed to fetch status:", err);
-        }
-      };
-
-      useEffect(() => {
-        fetchStatus();
-        const timer = setInterval(fetchStatus, 2000);
-        return () => clearInterval(timer);
-      }, [apiBase]);
-
-      useEffect(() => {
-        if (chatEndRef.current) {
-          chatEndRef.current.scrollIntoView({ behavior: "smooth" });
-        }
-      }, [messages]);
-
-      const playAudio = (audioBase64, fallbackText) => {
-        if (audioBase64) {
-          const audio = new Audio(`data:audio/mp3;base64,${audioBase64}`);
-          audio.play().catch(() => {});
-          return;
-        }
-        if ("speechSynthesis" in window && fallbackText) {
-          const utter = new SpeechSynthesisUtterance(fallbackText);
-          utter.lang = "en-IN";
-          window.speechSynthesis.speak(utter);
-        }
-      };
-
-      const submitText = async (textToSend) => {
-        if (!textToSend.trim() || sending) return;
-        setSending(true);
-        try {
-          const res = await fetch(`${apiBase}/api/command`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text: textToSend }),
-          });
-          const data = await res.json();
-          setInput("");
-          if (!isLocal) {
-            playAudio(data.audio_base64, data.reply);
-          }
-          await fetchStatus();
-        } finally {
-          setSending(false);
-        }
-      };
-
-      const sendCommand = async (e) => {
-        e.preventDefault();
-        await submitText(input);
-      };
-
-      const startBrowserMic = () => {
-        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (!SpeechRec) {
-          alert("Browser mic is not supported here. Please use Chrome or Edge.");
-          return;
-        }
-        const rec = new SpeechRec();
-        rec.lang = "en-IN";
-        rec.interimResults = false;
-        setRecording(true);
-        rec.onresult = (event) => {
-          const transcript = event.results[0][0].transcript;
-          setInput(transcript);
-          submitText(transcript);
-        };
-        rec.onerror = () => setRecording(false);
-        rec.onend = () => setRecording(false);
-        rec.start();
-      };
-
-      const toggleSleep = async () => {
-        await fetch(`${apiBase}/api/toggle-sleep`, { method: "POST" });
-        fetchStatus();
-      };
-
-      const saveApiBase = (val) => {
-        const cleaned = val.trim().replace(/\/$/, "");
-        setApiBase(cleaned);
-        localStorage.setItem("nova_api_base", cleaned);
-      };
-
-      return (
-        <div className="app-shell">
-          <nav className="navbar">
-            <a href="#" className="brand">
-              <div className="brand-icon" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                  <path
-                    d="M12 2L14.6 9.4L22 12L14.6 14.6L12 22L9.4 14.6L2 12L9.4 9.4L12 2Z"
-                    fill="url(#novaSpark)"
-                  />
-                  <defs>
-                    <linearGradient id="novaSpark" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-                      <stop stopColor="#22d3ee" />
-                      <stop offset="1" stopColor="#a855f7" />
-                    </linearGradient>
-                  </defs>
-                </svg>
-              </div>
-              <div className="brand-name">
-                Nova <span>AI</span>
-              </div>
-            </a>
-
-            <div className="nav-links">
-              <a href="#conversation">Assistant</a>
-              <a href="#notes">Notes &amp; Reminders</a>
-              <a href="#voice">Voice Mode</a>
-            </div>
-
-            <div className="nav-actions">
-              <span className={`status-pill ${status}`}>
-                <span className="status-dot" />
-                {status}
-              </span>
-              {isLocal && (
-                <button className="btn-gradient" onClick={toggleSleep}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
-                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                    <line x1="12" y1="19" x2="12" y2="22" />
-                  </svg>
-                  {isAwake ? "Put to Sleep" : "Wake Nova"}
-                </button>
-              )}
-              {!isLocal && (
-                <button className="btn-secondary" onClick={() => setShowSettings(!showSettings)}>
-                  Backend URL
-                </button>
-              )}
-            </div>
-          </nav>
-
-          {!isLocal && showSettings && (
-            <div className="glass-card settings-bar">
-              <span>Render URL:</span>
-              <input
-                value={apiBase}
-                onChange={(e) => saveApiBase(e.target.value)}
-                placeholder="https://your-app.onrender.com"
-              />
-            </div>
-          )}
-
-          <section className="hero">
-            <div className="hero-badge">
-              <span className="hero-badge-dot" />
-              Voice-First AI Assistant • English &amp; Hindi/Hinglish
-            </div>
-            <h1>
-              Think it, Speak it,{" "}
-              <span className="gradient-text">Control it with Nova AI.</span>
-            </h1>
-            <p className="hero-sub">
-              Hands-free voice commands meet smart desktop automation. Speak naturally or type below in English or Hinglish.
-            </p>
-          </section>
-
-          <div className="workspace-grid">
-            <section id="conversation" className="glass-card">
-              <div className="card-header">
-                <h2 className="card-title">Live Conversation</h2>
-                <span className="count-badge">{messages.length} messages</span>
-              </div>
-
-              <div className="chat-box">
-                {messages.length === 0 ? (
-                  <div className="empty-chat">
-                    Say <strong>"Hello Nova"</strong> or click <strong>Mic</strong> to start a conversation.
-                  </div>
-                ) : (
-                  messages.map((m, i) => (
-                    <div key={i} className={`msg ${m.role}`}>
-                      {m.content}
-                    </div>
-                  ))
-                )}
-                <div ref={chatEndRef} />
-              </div>
-
-              <div className="quick-chips">
-                {QUICK_PROMPTS.map((prompt) => (
-                  <button
-                    key={prompt}
-                    type="button"
-                    className="chip"
-                    onClick={() => submitText(prompt)}
-                    disabled={sending}
-                  >
-                    {prompt}
-                  </button>
-                ))}
-              </div>
-
-              <form className="input-row" onSubmit={sendCommand}>
-                <input
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  placeholder="Type or click Mic to speak in English/Hinglish..."
-                />
-                <button
-                  type="button"
-                  className={`btn-mic ${recording ? "recording" : ""}`}
-                  onClick={startBrowserMic}
-                >
-                  {recording ? "Listening..." : "Mic"}
-                </button>
-                <button className="btn-gradient" type="submit" disabled={sending}>
-                  {sending ? "Sending..." : "Send"}
-                </button>
-              </form>
-            </section>
-
-            <aside id="notes" className="sidebar">
-              <div className="glass-card">
-                <div className="card-header">
-                  <h2 className="card-title">Notes</h2>
-                  <span className="count-badge">{notes.length}</span>
+    <!-- LEFT SIDEBAR -->
+    <aside id="sidebar" class="glass-panel fixed md:relative inset-y-0 left-0 z-40 w-[268px] flex flex-col justify-between p-3.5 -translate-x-full md:translate-x-0 border-r border-white/[0.07] shrink-0">
+        <div class="flex flex-col min-h-0 flex-1">
+            <!-- Brand Header -->
+            <div class="flex items-center justify-between px-1.5 mb-4">
+                <div class="flex items-center gap-2.5 cursor-pointer" onclick="showHero()">
+                    <div class="echo-orb-mini w-7 h-7 shrink-0"></div>
+                    <span class="font-semibold text-[15px] tracking-tight text-white">Nova AI</span>
                 </div>
-                {notes.length === 0 ? (
-                  <p className="empty-text">No notes yet. Ask Nova to save a note.</p>
-                ) : (
-                  <ul className="item-list">
-                    {notes.map((n, i) => (
-                      <li key={i} className="item-row">{n}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+                <button onclick="toggleMobileSidebar()" class="md:hidden w-8 h-8 rounded-lg hover:bg-white/10 flex items-center justify-center text-zinc-400 hover:text-white transition" aria-label="Close sidebar">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+                <span id="ws-badge" class="hidden md:inline-flex text-[10px] px-2 py-0.5 rounded-full bg-white/[0.05] text-zinc-400 border border-white/[0.08]">
+                    Sync
+                </span>
+            </div>
 
-              <div className="glass-card">
-                <div className="card-header">
-                  <h2 className="card-title">Reminders</h2>
-                  <span className="count-badge">{reminders.length}</span>
-                </div>
-                {reminders.length === 0 ? (
-                  <p className="empty-text">No reminders yet. Ask Nova to remind you.</p>
-                ) : (
-                  <ul className="item-list">
-                    {reminders.map((r, i) => (
-                      <li key={i} className="item-row">
-                        <span>{r.text}</span>
-                        {r.time && <span className="time-tag">{r.time}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+            <!-- Wake / Home Button -->
+            <button onclick="showHero()" class="w-full py-2.5 px-3.5 rounded-xl bg-gradient-to-r from-violet-600/20 to-indigo-600/20 hover:from-violet-600/35 hover:to-indigo-600/35 border border-violet-500/35 hover:border-violet-400/60 text-sm font-medium text-white flex items-center justify-center gap-2 transition shadow-[0_0_20px_rgba(139,92,246,0.12)] active:scale-[0.98] mb-4">
+                <i data-lucide="sparkles" class="w-4 h-4 text-violet-300"></i>
+                <span>Home / Quick Start</span>
+            </button>
 
-              <div id="voice" className="glass-card">
-                <div className="card-header">
-                  <h2 className="card-title">Voice Controls</h2>
-                </div>
-                <p className="voice-hint">
-                  Wake Nova with <code>Hello Nova</code> or <code>Hey Nova</code>, pause with <code>Nova stop</code>, or click <strong>Mic</strong> for browser speech input.
-                </p>
-              </div>
-            </aside>
-          </div>
+            <!-- Memory Tabs -->
+            <div class="grid grid-cols-3 gap-1 bg-white/[0.03] p-1 rounded-xl border border-white/[0.06] mb-3">
+                <button onclick="setSidebarTab('notes')" id="tab-notes" class="py-1.5 rounded-lg text-[11px] font-medium bg-white/[0.09] text-white transition">Notes</button>
+                <button onclick="setSidebarTab('reminders')" id="tab-reminders" class="py-1.5 rounded-lg text-[11px] font-medium text-zinc-400 hover:text-white transition">Tasks</button>
+                <button onclick="setSidebarTab('facts')" id="tab-facts" class="py-1.5 rounded-lg text-[11px] font-medium text-zinc-400 hover:text-white transition">Facts</button>
+            </div>
+
+            <!-- Scrollable Memory List -->
+            <div class="flex-1 overflow-y-auto pr-1 space-y-2" id="sidebar-list">
+                <p class="px-2 text-xs text-zinc-500">Loading...</p>
+            </div>
         </div>
-      );
-    }
 
-    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
-  </script>
+        <!-- Bottom Voice Card -->
+        <div class="pro-card p-3.5 mt-3">
+            <div class="flex items-center gap-2 mb-1.5">
+                <span class="w-6 h-6 rounded-lg bg-violet-500/20 flex items-center justify-center text-violet-300">
+                    <i data-lucide="mic" class="w-3.5 h-3.5"></i>
+                </span>
+                <span class="text-xs font-semibold text-white">Voice Controls</span>
+            </div>
+            <p class="text-[11px] text-zinc-400 leading-relaxed mb-3">
+                Say <span class="text-violet-300">"Hello Nova"</span> to wake or <span class="text-violet-300">"Nova exit"</span> to close.
+            </p>
+            <button id="sidebar-wake-btn" onclick="toggleSleep()" class="w-full py-1.5 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-xs font-semibold text-white transition shadow-md active:scale-[0.98]">
+                Wake Nova
+            </button>
+        </div>
+    </aside>
+
+    <!-- MAIN WORKSPACE -->
+    <main class="flex-1 flex flex-col relative z-10 h-full min-w-0">
+        <!-- Top Header -->
+        <header class="h-14 px-4 sm:px-6 flex items-center justify-between border-b border-white/[0.06] shrink-0">
+            <div class="flex items-center gap-3">
+                <button onclick="toggleMobileSidebar()" class="md:hidden w-9 h-9 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] flex items-center justify-center text-zinc-300 transition" aria-label="Open menu">
+                    <i data-lucide="menu" class="w-4 h-4"></i>
+                </button>
+
+                <div class="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.08] text-xs font-medium text-zinc-200">
+                    <span id="status-dot" class="w-2 h-2 rounded-full bg-zinc-400"></span>
+                    <span id="status-label" class="uppercase tracking-wider text-[11px]">starting</span>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <button id="header-wake-btn" onclick="toggleSleep()" class="px-3 py-1.5 rounded-xl bg-violet-600/20 hover:bg-violet-600/35 border border-violet-500/35 text-xs font-medium text-violet-200 transition">
+                    Wake Nova
+                </button>
+                <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-violet-500 to-sky-400 p-[1.5px]">
+                    <div class="w-full h-full rounded-full bg-[#12121a] flex items-center justify-center text-[11px] font-bold text-white">
+                        N
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <!-- Due Reminder Banner -->
+        <div id="reminder-banner" class="hidden mx-4 sm:mx-6 mt-3 px-4 py-2.5 rounded-xl bg-violet-600/20 border border-violet-500/35 text-xs text-violet-100 flex items-center justify-between">
+            <span id="reminder-banner-text"></span>
+            <button onclick="document.getElementById('reminder-banner').classList.add('hidden')" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20">Dismiss</button>
+        </div>
+
+        <!-- Scrollable Content Container -->
+        <div id="workspace-scroll" class="flex-1 overflow-y-auto px-4 sm:px-6 flex flex-col">
+            <!-- WELCOME HERO STATE -->
+            <div id="hero-state" class="flex-1 flex flex-col items-center justify-center max-w-3xl w-full mx-auto py-8 text-center">
+                <div class="echo-orb-wrap mb-7 cursor-pointer" onclick="openVoiceModal()" title="Tap for Voice Mode">
+                    <div class="echo-orb w-20 h-20 sm:w-24 sm:h-24"></div>
+                    <div class="echo-orb-ring"></div>
+                </div>
+
+                <p class="text-xs sm:text-sm font-medium text-violet-300/90 tracking-wide mb-2">
+                    Welcome to Nova AI
+                </p>
+                <h1 class="text-3xl sm:text-4xl md:text-[42px] font-semibold tracking-tight text-white mb-9">
+                    How Can I Assist You?
+                </h1>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5 w-full">
+                    <button onclick="sendPrompt('What is my system status?')" class="glass-card p-4 rounded-2xl text-left flex flex-col justify-between min-h-[118px] group">
+                        <div class="w-8 h-8 rounded-xl bg-violet-500/15 border border-violet-400/25 flex items-center justify-center text-violet-300 mb-3 group-hover:scale-105 transition">
+                            <i data-lucide="cpu" class="w-4 h-4"></i>
+                        </div>
+                        <p class="text-xs sm:text-[13px] text-zinc-300 group-hover:text-white leading-snug font-medium">
+                            Check PC RAM, Disk &amp; Battery status
+                        </p>
+                    </button>
+
+                    <button onclick="sendPrompt('What is on my screen?')" class="glass-card p-4 rounded-2xl text-left flex flex-col justify-between min-h-[118px] group">
+                        <div class="w-8 h-8 rounded-xl bg-indigo-500/15 border border-indigo-400/25 flex items-center justify-center text-indigo-300 mb-3 group-hover:scale-105 transition">
+                            <i data-lucide="scan-eye" class="w-4 h-4"></i>
+                        </div>
+                        <p class="text-xs sm:text-[13px] text-zinc-300 group-hover:text-white leading-snug font-medium">
+                            Analyze my current screen with Vision
+                        </p>
+                    </button>
+
+                    <button onclick="sendPrompt('Show my notes')" class="glass-card p-4 rounded-2xl text-left flex flex-col justify-between min-h-[118px] group">
+                        <div class="w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/25 flex items-center justify-center text-sky-300 mb-3 group-hover:scale-105 transition">
+                            <i data-lucide="notebook-pen" class="w-4 h-4"></i>
+                        </div>
+                        <p class="text-xs sm:text-[13px] text-zinc-300 group-hover:text-white leading-snug font-medium">
+                            Show my saved notes &amp; reminders
+                        </p>
+                    </button>
+                </div>
+            </div>
+
+            <!-- ACTIVE CHAT STATE -->
+            <div id="chat-container" class="hidden max-w-3xl w-full mx-auto py-6 space-y-6 pb-8"></div>
+
+            <!-- Typing Indicator -->
+            <div id="typing-indicator" class="hidden max-w-3xl w-full mx-auto pb-6 flex items-start gap-3">
+                <div class="echo-orb-mini w-7 h-7 shrink-0 mt-0.5"></div>
+                <div class="glass-card px-4 py-3 rounded-2xl rounded-tl-sm inline-flex items-center gap-1.5">
+                    <span class="w-1.5 h-1.5 rounded-full bg-violet-400 typing-dot"></span>
+                    <span class="w-1.5 h-1.5 rounded-full bg-indigo-400 typing-dot"></span>
+                    <span class="w-1.5 h-1.5 rounded-full bg-sky-400 typing-dot"></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Floating Chat Input Area -->
+        <div class="px-4 sm:px-6 pb-4 pt-2 shrink-0">
+            <div class="max-w-3xl mx-auto">
+                <div class="input-shell rounded-2xl p-2.5 shadow-2xl">
+                    <textarea
+                        id="prompt-input"
+                        rows="1"
+                        placeholder="Ask Nova anything (English / Hinglish)..."
+                        class="w-full bg-transparent text-sm text-zinc-100 placeholder-zinc-500 resize-none focus:outline-none px-2 py-1 max-h-36 leading-relaxed"
+                        oninput="autoResize(this)"
+                        onkeydown="handleKeyDown(event)"
+                    ></textarea>
+
+                    <div class="flex items-center justify-between mt-1.5 pt-1.5 border-t border-white/[0.05]">
+                        <div class="flex items-center gap-1.5 text-[11px] text-zinc-400 px-1">
+                            <button onclick="sendPrompt('Open WhatsApp')" class="px-2.5 py-1 rounded-lg hover:bg-white/[0.06] hover:text-zinc-200 transition">WhatsApp</button>
+                            <button onclick="sendPrompt('Check my emails')" class="px-2.5 py-1 rounded-lg hover:bg-white/[0.06] hover:text-zinc-200 transition">Emails</button>
+                            <button onclick="sendPrompt('Take a screenshot')" class="px-2.5 py-1 rounded-lg hover:bg-white/[0.06] hover:text-zinc-200 transition">Screenshot</button>
+                        </div>
+
+                        <div class="flex items-center gap-1.5">
+                            <button onclick="openVoiceModal()" class="w-8 h-8 rounded-lg hover:bg-white/[0.08] flex items-center justify-center text-zinc-300 hover:text-violet-300 transition" title="Voice mode">
+                                <i data-lucide="mic" class="w-4 h-4"></i>
+                            </button>
+                            <button id="send-btn" onclick="handleSend()" class="w-8 h-8 rounded-xl bg-gradient-to-tr from-violet-600 to-indigo-500 hover:from-violet-500 hover:to-indigo-400 flex items-center justify-center text-white shadow-[0_0_16px_rgba(139,92,246,0.5)] transition active:scale-95" title="Send message">
+                                <i data-lucide="arrow-up" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <p class="text-center text-[10px] text-zinc-500 mt-2">
+                    Nova AI • Local Desktop + Cloud Assistant
+                </p>
+            </div>
+        </div>
+    </main>
+
+    <!-- VOICE LISTENING OVERLAY MODAL -->
+    <div id="voice-modal" class="hidden fixed inset-0 z-50 bg-[#07070b]/90 backdrop-blur-xl flex flex-col items-center justify-center p-6">
+        <div class="relative flex items-center justify-center mb-10">
+            <div class="voice-pulse-ring"></div>
+            <div class="voice-pulse-ring"></div>
+            <div class="echo-orb w-28 h-28"></div>
+        </div>
+        <h3 id="voice-modal-title" class="text-xl font-semibold text-white mb-2">Tap Mic to Speak</h3>
+        <p id="voice-modal-sub" class="text-sm text-zinc-400 mb-8 text-center max-w-sm">
+            Speak naturally to Nova AI in English or Hinglish.
+        </p>
+        <div class="flex items-center gap-4">
+            <button id="voice-mic-btn" onclick="startBrowserMic()" class="px-5 py-2.5 rounded-full bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white shadow-lg transition flex items-center gap-2">
+                <i data-lucide="mic" class="w-4 h-4"></i>
+                <span>Start Listening</span>
+            </button>
+            <button onclick="closeVoiceModal()" class="w-11 h-11 rounded-full bg-white/10 hover:bg-rose-500/20 hover:text-rose-400 flex items-center justify-center text-zinc-300 transition">
+                <i data-lucide="x" class="w-5 h-5"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast" class="fixed top-5 left-1/2 -translate-x-1/2 z-[60] px-4 py-2 rounded-full bg-zinc-900/95 border border-white/15 text-xs font-medium text-white shadow-2xl opacity-0 pointer-events-none transition-all duration-300">
+        Notification
+    </div>
+
+    <script>
+        lucide.createIcons();
+
+        const DEFAULT_RENDER_URL = "https://nova-ai-9hz3.onrender.com";
+        const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+        const apiBase = isLocal ? "" : (localStorage.getItem("nova_api_base") || DEFAULT_RENDER_URL);
+
+        let currentSidebarTab = "notes";
+        let latestData = { notes: [], reminders: [], facts: {} };
+        let isAwake = false;
+        let sending = false;
+        let toastTimer;
+
+        function autoResize(el) {
+            el.style.height = "auto";
+            el.style.height = Math.min(el.scrollHeight, 144) + "px";
+        }
+
+        function handleKeyDown(e) {
+            if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                handleSend();
+            }
+        }
+
+        function toggleMobileSidebar() {
+            document.getElementById("sidebar").classList.toggle("-translate-x-full");
+            document.getElementById("mobile-backdrop").classList.toggle("hidden");
+        }
+
+        function showHero() {
+            document.getElementById("hero-state").classList.remove("hidden");
+            document.getElementById("chat-container").classList.add("hidden");
+            if (window.innerWidth < 768) {
+                document.getElementById("sidebar").classList.add("-translate-x-full");
+                document.getElementById("mobile-backdrop").classList.add("hidden");
+            }
+        }
+
+        function setSidebarTab(tab) {
+            currentSidebarTab = tab;
+            ["notes", "reminders", "facts"].forEach((t) => {
+                const btn = document.getElementById("tab-" + t);
+                btn.className = t === tab
+                    ? "py-1.5 rounded-lg text-[11px] font-medium bg-white/[0.09] text-white transition"
+                    : "py-1.5 rounded-lg text-[11px] font-medium text-zinc-400 hover:text-white transition";
+            });
+            renderSidebarList();
+        }
+
+        function renderSidebarList() {
+            const box = document.getElementById("sidebar-list");
+            if (currentSidebarTab === "notes") {
+                const notes = latestData.notes || [];
+                box.innerHTML = notes.length
+                    ? notes.map((n) => `<div class="px-3 py-2 rounded-lg text-xs text-zinc-300 bg-white/[0.03] border border-white/[0.05]">${escapeHtml(n)}</div>`).join("")
+                    : `<p class="px-2 text-xs text-zinc-500">No notes yet.</p>`;
+            } else if (currentSidebarTab === "reminders") {
+                const rems = latestData.reminders || [];
+                box.innerHTML = rems.length
+                    ? rems.map((r) => `<div class="px-3 py-2 rounded-lg text-xs text-zinc-300 bg-white/[0.03] border border-white/[0.05] flex justify-between gap-2"><span>${escapeHtml(r.text)}</span><span class="text-violet-300 shrink-0">${escapeHtml(r.time || "")}</span></div>`).join("")
+                    : `<p class="px-2 text-xs text-zinc-500">No reminders yet.</p>`;
+            } else {
+                const facts = Object.entries(latestData.facts || {});
+                box.innerHTML = facts.length
+                    ? facts.map(([k, v]) => `<div class="px-3 py-2 rounded-lg text-xs text-zinc-300 bg-white/[0.03] border border-white/[0.05] flex justify-between gap-2"><span class="text-zinc-400">${escapeHtml(k)}</span><span class="text-violet-300">${escapeHtml(v)}</span></div>`).join("")
+                    : `<p class="px-2 text-xs text-zinc-500">No facts saved yet.</p>`;
+            }
+        }
+
+        function applyState(data) {
+            if (!data) return;
+            latestData = {
+                notes: data.notes || latestData.notes,
+                reminders: data.reminders || latestData.reminders,
+                facts: data.facts || latestData.facts,
+            };
+            renderSidebarList();
+
+            if (data.status) {
+                const dot = document.getElementById("status-dot");
+                const lbl = document.getElementById("status-label");
+                lbl.textContent = data.status;
+                dot.className = "w-2 h-2 rounded-full " + (
+                    data.status === "listening" ? "bg-emerald-400 shadow-[0_0_8px_#34d399]" :
+                    data.status === "speaking" ? "bg-violet-400 shadow-[0_0_8px_#a78bfa]" :
+                    "bg-zinc-400"
+                );
+            }
+
+            if (typeof data.is_awake === "boolean") {
+                isAwake = data.is_awake;
+                const txt = isAwake ? "Put to Sleep" : "Wake Nova";
+                document.getElementById("header-wake-btn").textContent = txt;
+                document.getElementById("sidebar-wake-btn").textContent = txt;
+            }
+
+            if (Array.isArray(data.messages) && data.messages.length > 0 && !sending) {
+                renderMessages(data.messages);
+            }
+
+            if (data.type === "reminder_due" && data.reminder) {
+                document.getElementById("reminder-banner-text").textContent = "Reminder: " + data.reminder;
+                document.getElementById("reminder-banner").classList.remove("hidden");
+            }
+        }
+
+        function renderMessages(messages) {
+            const hero = document.getElementById("hero-state");
+            const chat = document.getElementById("chat-container");
+            if (!messages.length) return;
+
+            hero.classList.add("hidden");
+            chat.classList.remove("hidden");
+            chat.innerHTML = messages.map((m) => {
+                if (m.role === "user") {
+                    return `
+                        <div class="flex justify-end">
+                            <div class="max-w-[82%] bg-violet-600/20 border border-violet-500/25 text-zinc-100 px-4 py-2.5 rounded-2xl rounded-tr-sm text-sm leading-relaxed shadow-sm">
+                                ${escapeHtml(m.content)}
+                            </div>
+                        </div>`;
+                }
+                return `
+                    <div class="flex items-start gap-3">
+                        <div class="echo-orb-mini w-7 h-7 shrink-0 mt-1"></div>
+                        <div class="flex-1 min-w-0">
+                            <div class="text-sm text-zinc-200 leading-relaxed">${escapeHtml(m.content)}</div>
+                            <div class="flex items-center gap-2 mt-2 text-zinc-500">
+                                <button onclick="copyText(this)" data-copy="${escapeAttr(m.content)}" class="p-1 rounded-lg hover:bg-white/[0.06] hover:text-zinc-200 transition flex items-center gap-1 text-[11px]">
+                                    <i data-lucide="copy" class="w-3.5 h-3.5"></i><span>Copy</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>`;
+            }).join("");
+            lucide.createIcons();
+            scrollToBottom();
+        }
+
+        async function fetchStatus() {
+            try {
+                const res = await fetch(`${apiBase}/api/status`);
+                applyState(await res.json());
+            } catch (err) {
+                console.error("Status error:", err);
+            }
+        }
+
+        function sendPrompt(text) {
+            document.getElementById("prompt-input").value = text;
+            handleSend();
+        }
+
+        async function handleSend() {
+            const input = document.getElementById("prompt-input");
+            const text = input.value.trim();
+            if (!text || sending) return;
+
+            input.value = "";
+            input.style.height = "auto";
+            sending = true;
+            document.getElementById("send-btn").disabled = true;
+
+            document.getElementById("hero-state").classList.add("hidden");
+            const chat = document.getElementById("chat-container");
+            chat.classList.remove("hidden");
+            chat.insertAdjacentHTML("beforeend", `
+                <div class="flex justify-end">
+                    <div class="max-w-[82%] bg-violet-600/20 border border-violet-500/25 text-zinc-100 px-4 py-2.5 rounded-2xl rounded-tr-sm text-sm leading-relaxed shadow-sm">
+                        ${escapeHtml(text)}
+                    </div>
+                </div>`);
+            document.getElementById("typing-indicator").classList.remove("hidden");
+            scrollToBottom();
+
+            try {
+                await fetch(`${apiBase}/api/command`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ text }),
+                });
+            } finally {
+                sending = false;
+                document.getElementById("send-btn").disabled = false;
+                document.getElementById("typing-indicator").classList.add("hidden");
+                await fetchStatus();
+            }
+        }
+
+        async function toggleSleep() {
+            await fetch(`${apiBase}/api/toggle-sleep`, { method: "POST" });
+            fetchStatus();
+        }
+
+        function openVoiceModal() {
+            document.getElementById("voice-modal").classList.remove("hidden");
+        }
+        function closeVoiceModal() {
+            document.getElementById("voice-modal").classList.add("hidden");
+        }
+
+        function startBrowserMic() {
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRec) {
+                showToast("Browser mic works in Chrome/Edge. Use desktop mic otherwise.");
+                return;
+            }
+            const rec = new SpeechRec();
+            rec.lang = "en-IN";
+            rec.interimResults = false;
+            document.getElementById("voice-modal-title").textContent = "Listening...";
+            document.getElementById("voice-mic-btn").classList.add("bg-rose-600");
+            rec.onresult = (event) => {
+                const transcript = event.results[0][0].transcript;
+                closeVoiceModal();
+                sendPrompt(transcript);
+            };
+            rec.onerror = () => {
+                document.getElementById("voice-modal-title").textContent = "Tap Mic to Speak";
+                document.getElementById("voice-mic-btn").classList.remove("bg-rose-600");
+            };
+            rec.onend = () => {
+                document.getElementById("voice-modal-title").textContent = "Tap Mic to Speak";
+                document.getElementById("voice-mic-btn").classList.remove("bg-rose-600");
+            };
+            rec.start();
+        }
+
+        function copyText(btn) {
+            const text = btn.getAttribute("data-copy");
+            navigator.clipboard?.writeText(text).catch(() => {});
+            showToast("Copied to clipboard!");
+        }
+
+        function scrollToBottom() {
+            const scroller = document.getElementById("workspace-scroll");
+            scroller.scrollTop = scroller.scrollHeight;
+        }
+
+        function showToast(msg) {
+            const toast = document.getElementById("toast");
+            toast.textContent = msg;
+            toast.classList.remove("opacity-0", "-translate-y-2");
+            toast.classList.add("opacity-100", "translate-y-0");
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => {
+                toast.classList.remove("opacity-100", "translate-y-0");
+                toast.classList.add("opacity-0", "-translate-y-2");
+            }, 2200);
+        }
+
+        function escapeHtml(str) {
+            const d = document.createElement("div");
+            d.textContent = str;
+            return d.innerHTML;
+        }
+
+        function escapeAttr(str) {
+            return String(str).replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+        }
+
+        // WebSocket + Polling
+        const wsUrl = apiBase
+            ? apiBase.replace(/^http/, "ws") + "/ws"
+            : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws`;
+        try {
+            const ws = new WebSocket(wsUrl);
+            ws.onopen = () => {
+                const b = document.getElementById("ws-badge");
+                b.textContent = "Live WS";
+                b.className = "hidden md:inline-flex text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+            };
+            ws.onmessage = (event) => {
+                try { applyState(JSON.parse(event.data)); } catch (_) {}
+            };
+        } catch (_) {}
+
+        fetchStatus();
+        setInterval(fetchStatus, 3000);
+    </script>
 </body>
 </html>

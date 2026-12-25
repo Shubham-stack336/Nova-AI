@@ -1,24 +1,48 @@
 import asyncio
+from io import BytesIO
 import os
+import threading
 import time
+from dotenv import load_dotenv
 import edge_tts
+from groq import Groq
 import pygame
 import pyttsx3
 import speech_recognition as sr
 
+load_dotenv()
+
 VOICE = "en-IN-NeerjaExpressiveNeural"
 TEMP_AUDIO = "nova_reply.mp3"
 
+_HALLUCINATIONS = {
+    "i'm not sure",
+    "i'm not sure.",
+    "thank you",
+    "thank you.",
+    "thanks for watching",
+    "thanks for watching.",
+    "you",
+    "bye.",
+    ".",
+}
+
 _recognizer = sr.Recognizer()
+_recognizer.energy_threshold = 400
 _recognizer.dynamic_energy_threshold = True
-_recognizer.pause_threshold = 0.55
+_recognizer.pause_threshold = 0.7
 _recognizer.non_speaking_duration = 0.35
+_recognizer.phrase_threshold = 0.2
 _is_calibrated = False
+
+_groq_key = os.getenv("GROQ_API_KEY")
+_groq_client = Groq(api_key=_groq_key) if _groq_key else None
+_speak_lock = threading.Lock()
 
 
 async def _generate_speech(text: str, output_file: str) -> None:
     """Convert text to an MP3 file using edge-tts."""
-    communicate = edge_tts.Communicate(text, VOICE)
+    communicate = edge_tts.Communicate(text, VOICE, rate="+4%")
     await communicate.save(output_file)
 
 
@@ -31,50 +55,86 @@ def _speak_offline(text: str) -> None:
 
 
 def speak(text: str) -> None:
-    """Print Nova's reply and play it out loud."""
+    """Print Nova's reply and play it out loud clearly."""
+    if not text:
+        return
     print(f"Nova: {text}")
-
-    for attempt in range(3):
+    with _speak_lock:
         try:
             asyncio.run(_generate_speech(text, TEMP_AUDIO))
-            pygame.mixer.init()
+            pygame.mixer.init(frequency=24000)
             try:
                 pygame.mixer.music.load(TEMP_AUDIO)
                 pygame.mixer.music.play()
                 while pygame.mixer.music.get_busy():
-                    time.sleep(0.1)
+                    time.sleep(0.05)
             finally:
                 pygame.mixer.music.unload()
                 pygame.mixer.quit()
                 if os.path.exists(TEMP_AUDIO):
                     os.remove(TEMP_AUDIO)
-            return
         except Exception as e:
-            if attempt < 2:
-                time.sleep(0.5)
-            else:
-                print(f"(edge-tts failed: {e}. Switching to offline voice...)")
-                _speak_offline(text)
+            print(f"(edge-tts failed: {e}. Switching to offline voice...)")
+            _speak_offline(text)
+
+
+def speak_async(text: str) -> None:
+    """Speak without blocking HTTP/WebSocket responses."""
+    if not text:
+        return
+    threading.Thread(target=speak, args=(text,), daemon=True).start()
+
+
+def _transcribe_audio(audio: sr.AudioData) -> str:
+    """Transcribe speech using Groq Whisper with noise filtering, falling back to Google STT."""
+    if _groq_client is not None:
+        try:
+            wav_bytes = BytesIO(audio.get_wav_data())
+            wav_bytes.name = "speech.wav"
+            result = _groq_client.audio.transcriptions.create(
+                file=wav_bytes,
+                model="whisper-large-v3-turbo",
+                prompt="Nova, Hello Nova, Hey Nova, Nova exit, Nova stop, WhatsApp, email, Hinglish and English commands.",
+                response_format="verbose_json",
+                temperature=0.0,
+            )
+            segments = getattr(result, "segments", None) or []
+            if segments:
+                avg_no_speech = sum(
+                    s.get("no_speech_prob", 0.0) if isinstance(s, dict) else getattr(s, "no_speech_prob", 0.0)
+                    for s in segments
+                ) / len(segments)
+                if avg_no_speech > 0.65:
+                    return ""
+
+            text = (getattr(result, "text", "") or "").strip()
+            if text.lower() in _HALLUCINATIONS or len(text) < 2:
+                return ""
+            return text
+        except Exception:
+            pass
+
+    return _recognizer.recognize_google(audio, language="en-IN")
 
 
 def listen(prompt: str = "Listening...", silent_errors: bool = False) -> str:
     """Listen to the microphone and return recognized text."""
     global _is_calibrated
-    with sr.Microphone() as source:
+    with sr.Microphone(sample_rate=16000) as source:
         if prompt:
             print(f"\n{prompt}")
-        # Room noise sirf pehli baar measure karo taaki har turn par delay na ho
         if not _is_calibrated:
-            _recognizer.adjust_for_ambient_noise(source, duration=0.8)
+            _recognizer.adjust_for_ambient_noise(source, duration=0.5)
             _is_calibrated = True
         try:
-            audio = _recognizer.listen(source, timeout=5, phrase_time_limit=10)
+            audio = _recognizer.listen(source, timeout=6, phrase_time_limit=10)
         except sr.WaitTimeoutError:
             return ""
 
     try:
-        text = _recognizer.recognize_google(audio, language="en-IN")
-        print(f"You: {text}")
+        text = _transcribe_audio(audio)
+        if text:
+            print(f"You: {text}")
         return text
     except sr.UnknownValueError:
         if not silent_errors:

@@ -1,39 +1,103 @@
+import asyncio
 from contextlib import asynccontextmanager
 import os
 import threading
+import time
 import webbrowser
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 import uvicorn
 
 from nova.actions import RISKY_ACTIONS, execute_action
 from nova.brain import NovaBrain
-from nova.memory import get_recent_messages, list_notes, list_reminders
-from nova.voice import listen, speak
+from nova.memory import (
+    get_all_facts,
+    get_due_reminders,
+    get_recent_messages,
+    list_notes,
+    list_reminders,
+    mark_reminder_triggered,
+    save_message,
+)
+from nova.voice import listen, speak, speak_async
 
-WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova")
-SLEEP_WORDS = ("nova stop", "stop listening")
-EXIT_WORDS = ("nova exit", "nova quit", "exit nova")
+WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova", "hi nova")
+SLEEP_WORDS = ("nova stop", "stop listening", "nova sleep", "go to sleep", "so jao")
+EXIT_WORDS = ("nova exit", "exit nova", "no exit", "nova band", "band ho ja", "quit nova", "shutdown nova")
 CONFIRM_WORDS = ("yes", "yeah", "haan", "ha", "confirm", "kar do", "sure", "ok")
 SPEAK_RESULT_ACTIONS = {
     "get_time_date",
     "take_screenshot",
+    "analyze_screen",
+    "get_system_info",
     "save_note",
     "get_notes",
     "save_reminder",
     "get_reminders",
+    "save_fact",
+    "send_whatsapp",
+    "check_whatsapp",
+    "send_email",
+    "check_emails",
     "write_code",
-    "play_youtube"
+    "play_youtube",
 }
 
+API_TOKEN = os.getenv("NOVA_API_TOKEN", "").strip()
 
-# Shared state jo React UI aur Voice thread dono use karenge
 state = {
     "status": "starting",
     "is_awake": False,
 }
 brain: NovaBrain | None = None
+main_loop: asyncio.AbstractEventLoop | None = None
+active_ws: set[WebSocket] = set()
+
+
+def _verify_token(token: str | None) -> None:
+    if API_TOKEN and token != API_TOKEN:
+        raise HTTPException(status_code=401, detail="Invalid or missing X-Nova-Token")
+
+
+def _build_status_payload() -> dict:
+    return {
+        "status": state["status"],
+        "is_awake": state["is_awake"],
+        "messages": get_recent_messages(limit=25),
+        "notes": list_notes(limit=10),
+        "reminders": [{"text": t, "time": tm} for t, tm in list_reminders(limit=10)],
+        "facts": get_all_facts(),
+    }
+
+
+async def _broadcast_json(payload: dict) -> None:
+    if not active_ws:
+        return
+    dead: list[WebSocket] = []
+    for ws in list(active_ws):
+        try:
+            await ws.send_json(payload)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        active_ws.discard(ws)
+
+
+def notify_clients(event_type: str = "state", extra: dict | None = None) -> None:
+    """Thread-safe broadcast to all connected WebSocket clients."""
+    if main_loop is None or not active_ws:
+        return
+    payload = {"type": event_type, **_build_status_payload()}
+    if extra:
+        payload.update(extra)
+    asyncio.run_coroutine_threadsafe(_broadcast_json(payload), main_loop)
+
+
+def set_status(new_status: str) -> None:
+    state["status"] = new_status
+    notify_clients("state")
 
 
 def extract_wake_command(text: str) -> tuple[bool, str]:
@@ -47,58 +111,89 @@ def extract_wake_command(text: str) -> tuple[bool, str]:
 
 def ask_confirmation(action: str, params: dict) -> bool:
     target = params.get("name", "this item") if action == "delete_file" else "your PC"
-    state["status"] = "speaking"
+    set_status("speaking")
     speak(f"Warning: Are you sure you want to {action.replace('_', ' ')} {target}? Say yes to confirm.")
-    state["status"] = "listening"
+    set_status("listening")
     answer = listen(prompt="Waiting for confirmation (yes/no)...")
     return any(word in answer.lower().strip() for word in CONFIRM_WORDS)
 
 
-def handle_command(command: str) -> str:
-    """Process a command via NovaBrain and execute allowed actions safely."""
+def _shutdown_now() -> None:
+    def _exit_soon():
+        time.sleep(1.0)
+        os._exit(0)
+    threading.Thread(target=_exit_soon, daemon=True).start()
+
+
+def handle_command(command: str, async_speech: bool = False) -> str:
+    """Process a command via NovaBrain and execute single or multi-step actions."""
     assert brain is not None
+    lowered = command.lower().strip(" .!?")
+    if any(word in lowered for word in EXIT_WORDS):
+        bye = "Goodbye, closing Nova."
+        set_status("speaking")
+        (speak_async if async_speech else speak)(bye)
+        _shutdown_now()
+        return bye
+    notify_clients("thinking", {"command": command})
     decision = brain.think(command)
-    action = decision["action"]
-    params = decision["params"]
+    actions = decision.get("actions") or [
+        {"action": decision["action"], "params": decision["params"]}
+    ]
     reply = decision["reply"]
+    say = speak_async if async_speech else speak
 
-    if action in ("chat", "clarify", "unsupported"):
-        state["status"] = "speaking"
-        speak(reply)
-        return reply
+    results: list[str] = []
+    for step in actions:
+        action = step["action"]
+        params = step.get("params", {})
 
-    if action in RISKY_ACTIONS:
-        if ask_confirmation(action, params):
-            result = execute_action(action, params)
-            state["status"] = "speaking"
-            speak(result)
-            return result
-        state["status"] = "speaking"
-        speak("Okay, action cancelled.")
-        return "Okay, action cancelled."
+        if action in ("chat", "clarify", "unsupported"):
+            set_status("speaking")
+            say(reply)
+            results.append(reply)
+            continue
 
-    if action not in SPEAK_RESULT_ACTIONS:
-        state["status"] = "speaking"
-        speak(reply)
+        if action in RISKY_ACTIONS:
+            if ask_confirmation(action, params):
+                result = execute_action(action, params)
+                set_status("speaking")
+                say(result)
+                results.append(result)
+            else:
+                set_status("speaking")
+                say("Okay, action cancelled.")
+                results.append("Okay, action cancelled.")
+            continue
 
-    result = execute_action(action, params)
-    print(f"Action Result: {result}")
-    if action in SPEAK_RESULT_ACTIONS:
-        state["status"] = "speaking"
-        speak(result)
-        return result
-    return reply
+        if action not in SPEAK_RESULT_ACTIONS and len(actions) == 1:
+            set_status("speaking")
+            say(reply)
+
+        result = execute_action(action, params)
+        print(f"Action Result ({action}): {result}")
+        if action in SPEAK_RESULT_ACTIONS:
+            set_status("speaking")
+            say(result)
+            results.append(result)
+        else:
+            results.append(reply)
+
+    final_reply = " ".join(dict.fromkeys(r for r in results if r)) or reply
+    set_status("listening" if state["is_awake"] else "sleeping")
+    notify_clients("reply", {"reply": final_reply})
+    return final_reply
 
 
 def voice_loop() -> None:
     """Background thread that runs Nova's mic loop."""
-    state["status"] = "speaking"
+    set_status("speaking")
     speak("Nova is ready. Say Hello Nova to wake me up.")
 
     while True:
         try:
             if not state["is_awake"]:
-                state["status"] = "sleeping"
+                set_status("sleeping")
                 text = listen(prompt="Sleeping... (Say 'Hello Nova')", silent_errors=True)
                 if not text:
                     continue
@@ -107,25 +202,24 @@ def voice_loop() -> None:
                     continue
                 state["is_awake"] = True
                 if not command:
-                    state["status"] = "speaking"
+                    set_status("speaking")
                     speak("Yes, I am listening.")
                     continue
             else:
-                state["status"] = "listening"
+                set_status("listening")
                 command = listen(prompt="Listening...")
                 if not command:
                     continue
 
-            lowered = command.lower().strip()
+            lowered = command.lower().strip(" .!?")
             if any(word in lowered for word in EXIT_WORDS):
-                state["status"] = "speaking"
-                speak("Goodbye! Shutting down Nova.")
+                set_status("speaking")
+                speak("Goodbye, closing Nova.")
                 os._exit(0)
-
             if any(word in lowered for word in SLEEP_WORDS):
                 state["is_awake"] = False
-                state["status"] = "speaking"
-                speak("Okay, going to sleep. Say Hello Nova when you need me.")
+                set_status("speaking")
+                speak("Okay, going to sleep. Say Hey Nova when you need me.")
                 continue
 
             handle_command(command)
@@ -133,16 +227,41 @@ def voice_loop() -> None:
             print(f"(Voice Loop Error: {e})")
 
 
+def reminder_loop() -> None:
+    """Background thread that proactively speaks due reminders."""
+    while True:
+        try:
+            due_items = get_due_reminders()
+            for item in due_items:
+                mark_reminder_triggered(int(item["id"]))
+                msg = f"Reminder: {item['text']}"
+                save_message("assistant", msg)
+                set_status("speaking")
+                speak(msg)
+                notify_clients("reminder_due", {"reminder": item["text"]})
+                set_status("listening" if state["is_awake"] else "sleeping")
+        except Exception as e:
+            print(f"(Reminder Loop Error: {e})")
+        time.sleep(10)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global brain
+    global brain, main_loop
+    main_loop = asyncio.get_running_loop()
     brain = NovaBrain()
-    thread = threading.Thread(target=voice_loop, daemon=True)
-    thread.start()
+    threading.Thread(target=voice_loop, daemon=True).start()
+    threading.Thread(target=reminder_loop, daemon=True).start()
     yield
 
 
 app = FastAPI(title="Nova AI Assistant", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 class CommandRequest(BaseModel):
@@ -156,31 +275,43 @@ def serve_ui():
 
 @app.get("/api/status")
 def get_status():
-    return {
-        "status": state["status"],
-        "is_awake": state["is_awake"],
-        "messages": get_recent_messages(limit=20),
-        "notes": list_notes(limit=10),
-        "reminders": [
-            {"text": t, "time": tm} for t, tm in list_reminders(limit=10)
-        ],
-    }
+    return _build_status_payload()
 
 
 @app.post("/api/command")
-def send_command(req: CommandRequest):
+def send_command(req: CommandRequest, x_nova_token: str | None = Header(default=None)):
+    _verify_token(x_nova_token)
     text = req.text.strip()
     if not text:
         return {"reply": ""}
-    reply = handle_command(text)
+    reply = handle_command(text, async_speech=True)
     return {"reply": reply}
 
 
 @app.post("/api/toggle-sleep")
-def toggle_sleep():
+def toggle_sleep(x_nova_token: str | None = Header(default=None)):
+    _verify_token(x_nova_token)
     state["is_awake"] = not state["is_awake"]
-    state["status"] = "listening" if state["is_awake"] else "sleeping"
+    set_status("listening" if state["is_awake"] else "sleeping")
     return {"is_awake": state["is_awake"], "status": state["status"]}
+
+
+@app.websocket("/ws")
+async def websocket_endpoint(ws: WebSocket):
+    await ws.accept()
+    active_ws.add(ws)
+    try:
+        await ws.send_json({"type": "state", **_build_status_payload()})
+        while True:
+            data = await ws.receive_json()
+            if data.get("type") == "command" and data.get("text"):
+                text = str(data["text"]).strip()
+                if text:
+                    await asyncio.to_thread(handle_command, text, True)
+    except WebSocketDisconnect:
+        active_ws.discard(ws)
+    except Exception:
+        active_ws.discard(ws)
 
 
 if __name__ == "__main__":

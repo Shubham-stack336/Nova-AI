@@ -9,3 +9,4 @@ pyautogui
 pillow
 fastapi
 uvicorn
+websockets
