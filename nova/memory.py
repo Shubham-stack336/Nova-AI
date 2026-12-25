@@ -9,7 +9,10 @@ from dotenv import load_dotenv
 load_dotenv()
 
 DB_PATH = "nova_memory.db"
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+_raw_db_url = os.getenv("DATABASE_URL", "").strip().strip("'\"")
+if _raw_db_url.startswith("psql "):
+    _raw_db_url = _raw_db_url[5:].strip().strip("'\"")
+DATABASE_URL = _raw_db_url
 USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 
 
@@ -48,7 +51,19 @@ def _execute(sql: str, params: tuple = (), fetch: str | None = None):
 
 def init_db() -> None:
     """Create tables in Neon Postgres or local SQLite."""
-    id_col = "SERIAL PRIMARY KEY" if USE_POSTGRES else "INTEGER PRIMARY KEY AUTOINCREMENT"
+    global USE_POSTGRES
+    if USE_POSTGRES:
+        try:
+            _init_tables(is_pg=True)
+            return
+        except Exception as e:
+            print(f"(Postgres init failed: {e}. Falling back to SQLite...)")
+            USE_POSTGRES = False
+    _init_tables(is_pg=False)
+
+
+def _init_tables(is_pg: bool) -> None:
+    id_col = "SERIAL PRIMARY KEY" if is_pg else "INTEGER PRIMARY KEY AUTOINCREMENT"
     _execute(
         f"""
         CREATE TABLE IF NOT EXISTS messages (
@@ -89,7 +104,7 @@ def init_db() -> None:
         )
         """
     )
-    if not USE_POSTGRES:
+    if not is_pg:
         cols = {
             row["name"]
             for row in _execute("PRAGMA table_info(reminders)", fetch="all")
