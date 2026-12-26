@@ -930,28 +930,28 @@
             return String(str).replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
         }
 
-        // WebSocket + Polling
-        const wsUrl = apiBase
-            ? apiBase.replace(/^http/, "ws") + "/ws"
-            : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws`;
-        try {
-            const ws = new WebSocket(wsUrl);
-            ws.onopen = () => {
-                const b = document.getElementById("ws-badge");
-                b.textContent = "Live WS";
-                b.className = "hidden md:inline-flex text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
-            };
-            ws.onmessage = (event) => {
-                try {
-                    const data = JSON.parse(event.data);
-                    if (data.type === "confirm_request") {
-                        showConfirmModal(data);
-                        return;
-                    }
-                    applyState(data);
-                } catch (_) {}
-            };
-        } catch (_) {}
+        // WebSocket (Local desktop mode only; cloud uses REST + companion relay)
+        if (isLocal) {
+            const wsUrl = `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}/ws`;
+            try {
+                const ws = new WebSocket(wsUrl);
+                ws.onopen = () => {
+                    const b = document.getElementById("ws-badge");
+                    b.textContent = "Live WS";
+                    b.className = "hidden md:inline-flex text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+                };
+                ws.onmessage = (event) => {
+                    try {
+                        const data = JSON.parse(event.data);
+                        if (data.type === "confirm_request") {
+                            showConfirmModal(data);
+                            return;
+                        }
+                        applyState(data);
+                    } catch (_) {}
+                };
+            } catch (_) {}
+        }
 
         async function openDashboardModal() {
             const modal = document.getElementById("dashboard-modal");
@@ -965,12 +965,14 @@
 
         async function refreshDashboardData() {
             try {
-                const [memRes, metRes] = await Promise.all([
+                const [memRes, metRes, logRes] = await Promise.all([
                     fetch(`${apiBase}/api/memory`, { headers: authHeaders() }),
                     fetch(`${apiBase}/api/metrics`, { headers: authHeaders() }).catch(() => null),
+                    !isLocal ? fetch(`${apiBase}/api/action-log`, { headers: authHeaders() }).catch(() => null) : Promise.resolve(null),
                 ]);
                 const mem = memRes.ok ? await memRes.json() : { facts: {}, notes: [], reminders: [], workflows: [] };
                 const met = (metRes && metRes.ok) ? await metRes.json() : { total_requests: 0, avg_latency_ms: 0, cache_hits: 0 };
+                const logData = (logRes && logRes.ok) ? await logRes.json() : { logs: [] };
 
                 document.getElementById("dash-metrics").innerHTML = `
                     <div class="p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
@@ -1005,6 +1007,16 @@
                 document.getElementById("dash-reminders").innerHTML = (mem.reminders || []).map(r => `
                     <div class="p-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-xs text-zinc-300">${escapeHtml(r.text)} ${r.time ? `<span class="text-violet-300">(${escapeHtml(r.time)})</span>` : ""}</div>`
                 ).join("") || `<div class="text-xs text-zinc-500">Koi reminder nahi hai.</div>`;
+
+                const logBox = document.getElementById("dash-action-log");
+                if (logBox) {
+                    logBox.innerHTML = (logData.logs || []).slice(0, 15).map(l => `
+                        <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-xs">
+                            <div class="truncate"><span class="text-zinc-500">[${escapeHtml(l.time)}]</span> <span class="text-violet-300 font-medium">${escapeHtml(l.action)}</span> — <span class="text-zinc-300">${escapeHtml(l.detail)}</span></div>
+                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-300 shrink-0">${escapeHtml(l.status)}</span>
+                        </div>`
+                    ).join("") || `<div class="text-xs text-zinc-500">Abhi koi recent action log nahi hai.</div>`;
+                }
             } catch (e) {
                 showToast("Dashboard load failed");
             }
@@ -1172,6 +1184,10 @@
                     <div class="text-xs font-medium text-zinc-400 mb-1.5">Reminders</div>
                     <div id="dash-reminders" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
                 </div>
+            </div>
+            <div>
+                <div class="text-xs font-medium text-zinc-400 mb-1.5">Action Log</div>
+                <div id="dash-action-log" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
             </div>
         </div>
     </div>

@@ -18,7 +18,7 @@ fi
 
 echo "[2/2] Installing companion dependencies (no API keys stored)..."
 ./companion_venv/bin/python -m pip install --quiet --upgrade pip
-./companion_venv/bin/pip install --quiet websockets pyautogui pillow pypdf
+./companion_venv/bin/pip install --quiet websockets pyautogui pillow pypdf python-dotenv
 
 read -rp "Enter 6-character pairing code from Nova Web UI (or press Enter): " PAIR_CODE
 if [ -z "${PAIR_CODE}" ]; then

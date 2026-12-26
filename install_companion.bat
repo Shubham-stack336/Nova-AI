@@ -20,7 +20,7 @@ if not exist "companion_venv\Scripts\python.exe" (
 
 echo [2/2] Installing companion dependencies (no API keys stored)...
 ".\companion_venv\Scripts\python.exe" -m pip install --quiet --upgrade pip
-".\companion_venv\Scripts\pip.exe" install --quiet websockets pyautogui pillow pypdf
+".\companion_venv\Scripts\pip.exe" install --quiet websockets pyautogui pillow pypdf python-dotenv
 
 echo.
 set /p PAIR_CODE="Enter 6-character pairing code from Nova Web UI (or press Enter to prompt later): "

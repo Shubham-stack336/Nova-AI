@@ -175,6 +175,12 @@ def _init_tables(is_pg: bool) -> None:
     else:
         for tbl in ("messages", "notes", "reminders"):
             _execute(f"ALTER TABLE {tbl} ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'default'")
+        _execute("ALTER TABLE facts ADD COLUMN IF NOT EXISTS user_id TEXT NOT NULL DEFAULT 'default'")
+        try:
+            _execute("ALTER TABLE facts DROP CONSTRAINT IF EXISTS facts_pkey")
+            _execute("ALTER TABLE facts ADD PRIMARY KEY (user_id, key)")
+        except Exception:
+            pass
 
 
 def _parse_due_at(remind_time: str) -> str:

@@ -15,7 +15,10 @@ import subprocess
 import time
 import urllib.parse
 import webbrowser
-from groq import Groq
+try:
+    from groq import Groq
+except ImportError:
+    Groq = None  # type: ignore[assignment]
 from nova.calendar_client import create_calendar_event, list_upcoming_events
 from nova.contacts import find_contacts
 from nova.gmail_client import fetch_recent_gmails, send_gmail_oauth
@@ -526,6 +529,8 @@ def analyze_screen(question: str = "Describe what is currently visible on the sc
     pg = _get_pyautogui()
     if pg is None:
         return "Screen vision sirf local PC par kaam karta hai."
+    if Groq is None:
+        return "Screen analyze karne ke liye 'groq' package install karein."
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
         return "Screen analyze karne karne ke liye GROQ_API_KEY chahiye."
