@@ -474,7 +474,7 @@ def resolve_whatsapp_recipient(contact: str = "") -> tuple[str | None, str]:
         if len(fb_digits) == 10:
             fb_digits = "91" + fb_digits
         return fb_digits, fb_digits
-    return None, f"Mujhe contacts.json mein {raw} ka WhatsApp number nahi mila. Kripya contacts.json mein number add karein."
+    return f"name:{raw}", raw
 
 
 def send_whatsapp(contact: str = "", message: str = "") -> str:
@@ -482,21 +482,39 @@ def send_whatsapp(contact: str = "", message: str = "") -> str:
     if not contact.strip() or not message.strip():
         return "WhatsApp message bhejne ke liye contact/number aur message dono batayein."
 
-    digits, info = resolve_whatsapp_recipient(contact)
-    if not digits:
+    target, info = resolve_whatsapp_recipient(contact)
+    if not target:
         return info
 
     pg = _get_pyautogui()
     encoded = urllib.parse.quote(message.strip())
     try:
+        if target.startswith("name:"):
+            contact_name = target[5:]
+            if _is_whatsapp_desktop_installed() and pg is not None:
+                os.system("start whatsapp:")
+                time.sleep(2.5)
+                pg.hotkey("ctrl", "f")
+                time.sleep(0.5)
+                pg.write(contact_name, interval=0.04)
+                time.sleep(1.2)
+                pg.press("enter")
+                time.sleep(0.8)
+                pg.write(message.strip(), interval=0.03)
+                time.sleep(0.4)
+                pg.press("enter")
+                return f"WhatsApp par {contact_name} ko message bhej diya hai: {message.strip()}"
+            webbrowser.open("https://web.whatsapp.com")
+            return f"{contact_name} ka number contacts.json mein nahi hai, isliye WhatsApp Web khol diya hai."
+
         if _is_whatsapp_desktop_installed():
-            webbrowser.open(f"whatsapp://send?phone={digits}&text={encoded}")
+            webbrowser.open(f"whatsapp://send?phone={target}&text={encoded}")
             if pg is not None:
                 time.sleep(3.5)
                 pg.press("enter")
             return f"WhatsApp message {info} ko bhej diya hai: {message.strip()}"
 
-        webbrowser.open(f"https://web.whatsapp.com/send?phone={digits}&text={encoded}")
+        webbrowser.open(f"https://web.whatsapp.com/send?phone={target}&text={encoded}")
         return f"WhatsApp Desktop nahi mila, isliye WhatsApp Web par {info} ke liye message ready kar diya hai."
     except Exception as e:
         nova_log.error(f"send_whatsapp failed: {e}")

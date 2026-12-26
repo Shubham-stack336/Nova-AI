@@ -49,9 +49,9 @@ Allowed values for "action" inside "actions":
 - "save_reminder": params {"text": "<reminder text>", "time": "<optional time like '5:30 PM' or 'in 5 minutes'>"}
 - "get_reminders": params {}
 - "save_fact": params {"key": "<fact name like user_name, city, rahul_phone, rahul_email>", "value": "<fact value>"}
-- "send_whatsapp": params {"contact": "<contact name or phone number>", "message": "<message text>"}
+- "send_whatsapp": params {"contact": "<contact name or phone number>", "message": "<message text>"} (ALWAYS use this when user says message karo / WhatsApp karo / send message to anyone.)
 - "check_whatsapp": params {} (Use when user asks to check WhatsApp messages / kis ka message aaya.)
-- "send_email": params {"to": "<contact name or email>", "subject": "<short subject>", "body": "<email body>"}
+- "send_email": params {"to": "<contact name or email>", "subject": "<short subject>", "body": "<email body>"} (ALWAYS use this when user says mail karo / email bhejo.)
 - "check_emails": params {} (Use when user asks to check emails / kis ka mail aaya.)
 - "write_code": params {"filename": "<e.g. app.py or index.html>", "code": "<clean working code>"}
 
@@ -169,8 +169,8 @@ class NovaBrain:
             create_kwargs: dict = {
                 "model": self.model,
                 "messages": messages,
-                "temperature": 0.3,
-                "max_tokens": 350,
+                "temperature": 0.2,
+                "max_tokens": 220,
                 "response_format": {"type": "json_object"},
             }
             if "gpt-oss" in self.model:
