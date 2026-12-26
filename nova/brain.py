@@ -50,9 +50,10 @@ Allowed values for "action" inside "actions":
 - "get_reminders": params {}
 - "save_fact": params {"key": "<fact name like user_name, city, rahul_phone, rahul_email>", "value": "<fact value>"}
 - "send_whatsapp": params {"contact": "<contact name or phone number>", "message": "<message text>"} (ALWAYS use this when user says message karo / WhatsApp karo / send message to anyone.)
-- "check_whatsapp": params {} (Use when user asks to check WhatsApp messages / kis ka message aaya.)
+- "check_whatsapp": params {"contact": "<optional sender name>", "full": false} (Use when user asks WhatsApp par kis ka message aaya / kya message aaya. Set full=true if user says poora message padho.)
 - "send_email": params {"to": "<contact name or email>", "subject": "<short subject>", "body": "<email body>"} (ALWAYS use this when user says mail karo / email bhejo.)
-- "check_emails": params {} (Use when user asks to check emails / kis ka mail aaya.)
+- "check_emails": params {"full": false} (Use when user asks email/mail par kis ka message aaya / check mail. Set full=true if user says poora mail padho.)
+- "check_messages": params {} (Use when user asks generally koi naya message aaya hai kya / kis ka message aaya without naming WhatsApp or Email.)
 - "write_code": params {"filename": "<e.g. app.py or index.html>", "code": "<clean working code>"}
 
 Multi-step rule:

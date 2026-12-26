@@ -57,6 +57,7 @@ SPEAK_RESULT_ACTIONS = {
     "check_whatsapp",
     "send_email",
     "check_emails",
+    "check_messages",
     "write_code",
     "play_youtube",
 }
