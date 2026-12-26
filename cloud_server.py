@@ -109,9 +109,11 @@ def health():
 
 @app.get("/api/status")
 def get_status():
+    last_err = getattr(brain, "last_error", "") if brain is not None else ""
     return {
         "status": "cloud",
         "is_awake": True,
+        "last_error": last_err,
         "messages": get_recent_messages(limit=20),
         "notes": list_notes(limit=10),
         "reminders": [{"text": t, "time": tm} for t, tm in list_reminders(limit=10)],

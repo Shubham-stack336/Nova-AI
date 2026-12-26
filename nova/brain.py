@@ -88,9 +88,15 @@ class NovaBrain:
             )
         init_db()
         self.client = Groq(api_key=api_key)
+        self.fallback_models: list[str] = []
         self.model = self._pick_model()
+        self.last_error: str = ""
         print(f"(Using Groq model: {self.model})")
-        self.history: list[dict[str, str]] = get_recent_messages(limit=10)
+        try:
+            self.history: list[dict[str, str]] = get_recent_messages(limit=10)
+        except Exception as e:
+            nova_log.warning(f"Failed to load history: {e}")
+            self.history = []
 
     def _pick_model(self) -> str:
         preferred = (
@@ -102,15 +108,18 @@ class NovaBrain:
         )
         try:
             available = {m.id for m in self.client.models.list().data}
-            for model_id in preferred:
-                if model_id in available:
-                    return model_id
-            for model_id in sorted(available):
-                if "whisper" not in model_id and "guard" not in model_id and "tts" not in model_id:
-                    return model_id
+            candidates = [
+                m for m in sorted(available)
+                if not any(x in m for x in ("whisper", "guard", "tts", "orpheus", "playai"))
+            ]
+            ordered = [m for m in preferred if m in available] + [m for m in candidates if m not in preferred]
+            if ordered:
+                self.fallback_models = ordered[1:4]
+                return ordered[0]
         except Exception:
             pass
-        return "llama-3.1-8b-instant"
+        self.fallback_models = []
+        return "openai/gpt-oss-20b"
 
     def _build_memory_context(self, user_text: str) -> str:
         parts: list[str] = []
@@ -168,18 +177,23 @@ class NovaBrain:
             return {"actions": [{"action": "chat", "params": {}}], "reply": text}
         raise ValueError("Empty model response")
 
-    def _call_model(self, model_id: str, messages: list[dict[str, str]]) -> tuple[dict, object]:
+    def _call_model(self, model_id: str, messages: list[dict[str, str]], use_json_mode: bool = True) -> tuple[dict, object]:
         create_kwargs: dict = {
             "model": model_id,
             "messages": messages,
             "temperature": 0.2,
             "max_tokens": 512,
-            "response_format": {"type": "json_object"},
         }
+        if use_json_mode:
+            create_kwargs["response_format"] = {"type": "json_object"}
         if "gpt-oss" in model_id:
             create_kwargs["reasoning_effort"] = "low"
 
-        response = self.client.chat.completions.create(**create_kwargs)
+        try:
+            response = self.client.chat.completions.create(**create_kwargs)
+        except TypeError:
+            create_kwargs.pop("reasoning_effort", None)
+            response = self.client.chat.completions.create(**create_kwargs)
         raw = (response.choices[0].message.content or "").strip()
         return self._parse_json_reply(raw), response
 
@@ -203,11 +217,22 @@ class NovaBrain:
             }
 
         self.history.append({"role": "user", "content": user_text})
-        save_message("user", user_text)
+        try:
+            save_message("user", user_text)
+        except Exception as e:
+            nova_log.warning(f"save_message(user) failed: {e}")
 
         route = route_query(user_text)
-        retrieved = search_memory(user_text, limit=4) if route == "rag" else []
-        facts = get_all_facts()
+        try:
+            retrieved = search_memory(user_text, limit=4) if route == "rag" else []
+        except Exception as e:
+            nova_log.warning(f"search_memory failed: {e}")
+            retrieved = []
+        try:
+            facts = get_all_facts()
+        except Exception as e:
+            nova_log.warning(f"get_all_facts failed: {e}")
+            facts = {}
         parts: list[str] = []
         if facts:
             parts.append("Known user facts: " + ", ".join(f"{k}={v}" for k, v in facts.items()))
@@ -223,18 +248,29 @@ class NovaBrain:
 
         used_model = self.model
         try:
-            try:
-                data, response = self._call_model(self.model, messages)
-            except Exception as first_err:
-                nova_log.warning(f"Primary model {self.model} failed ({first_err}), trying fallback...")
-                fallback = "llama-3.1-8b-instant" if self.model != "llama-3.1-8b-instant" else "llama-3.3-70b-versatile"
-                used_model = fallback
-                data, response = self._call_model(fallback, messages)
+            data = None
+            response = None
+            last_err: Exception | None = None
+            attempts = [(self.model, True), (self.model, False)] + [(m, True) for m in self.fallback_models]
+            for candidate_model, json_mode in attempts:
+                try:
+                    used_model = candidate_model
+                    data, response = self._call_model(candidate_model, messages, use_json_mode=json_mode)
+                    break
+                except Exception as err:
+                    last_err = err
+                    nova_log.warning(f"Model {candidate_model} (json={json_mode}) failed: {err}")
+            if data is None or response is None:
+                raise last_err or RuntimeError("All Groq models failed")
 
             actions = self._normalize_actions(data)
             reply = str(data.get("reply", "")).strip() or "Okay."
+            self.last_error = ""
             self.history.append({"role": "assistant", "content": reply})
-            save_message("assistant", reply)
+            try:
+                save_message("assistant", reply)
+            except Exception as e:
+                nova_log.warning(f"save_message(assistant) failed: {e}")
 
             usage = getattr(response, "usage", None)
             tokens_est = int(getattr(usage, "total_tokens", 0) or (len(user_text) + len(reply)) // 4)
@@ -256,6 +292,7 @@ class NovaBrain:
                 "reply": reply,
             }
         except Exception as e:
+            self.last_error = f"{used_model}: {type(e).__name__}: {str(e)[:180]}"
             nova_log.error(f"brain.think failed on {used_model}: {e}")
             print(f"(AI Error: {e})")
             if self.history and self.history[-1].get("role") == "user":
