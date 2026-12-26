@@ -13,6 +13,7 @@ from nova.memory import (
     search_memory,
 )
 from nova.observability import log_trace
+from nova.plugins import get_tool_schemas
 
 load_dotenv()
 
@@ -80,20 +81,21 @@ Rules for "reply":
 
 
 class NovaBrain:
-    def __init__(self) -> None:
+    def __init__(self, user_id: str = "default") -> None:
         api_key = os.getenv("GROQ_API_KEY")
         if not api_key:
             raise ValueError(
                 "GROQ_API_KEY not found! Please create a .env file and add GROQ_API_KEY=your_key"
             )
         init_db()
+        self.user_id = user_id or "default"
         self.client = Groq(api_key=api_key)
         self.fallback_models: list[str] = []
         self.model = self._pick_model()
         self.last_error: str = ""
         print(f"(Using Groq model: {self.model})")
         try:
-            self.history: list[dict[str, str]] = get_recent_messages(limit=10)
+            self.history: list[dict[str, str]] = get_recent_messages(limit=10, user_id=self.user_id)
         except Exception as e:
             nova_log.warning(f"Failed to load history: {e}")
             self.history = []
@@ -110,7 +112,7 @@ class NovaBrain:
             available = {m.id for m in self.client.models.list().data}
             candidates = [
                 m for m in sorted(available)
-                if not any(x in m for x in ("whisper", "guard", "tts", "orpheus", "playai"))
+                if not any(x in m for x in ("whisper", "guard", "tts", "orpheus", "playai", "allam"))
             ]
             ordered = [m for m in preferred if m in available] + [m for m in candidates if m not in preferred]
             if ordered:
@@ -177,6 +179,60 @@ class NovaBrain:
             return {"actions": [{"action": "chat", "params": {}}], "reply": text}
         raise ValueError("Empty model response")
 
+    def _offline_fallback(self, user_text: str) -> dict | None:
+        """Handle basic commands offline when LLM/network is unavailable."""
+        q = user_text.lower().strip()
+        if any(k in q for k in ("time", "date", "tarikh", "samay", "baje")):
+            return {"actions": [{"action": "get_time_date", "params": {}}], "reply": "Checking current time and date."}
+        if any(k in q for k in ("my notes", "show notes", "notes dikhao")):
+            return {"actions": [{"action": "get_notes", "params": {}}], "reply": "Fetching your saved notes."}
+        if any(k in q for k in ("my reminders", "show reminders", "reminders dikhao")):
+            return {"actions": [{"action": "get_reminders", "params": {}}], "reply": "Fetching your saved reminders."}
+        if any(k in q for k in ("system info", "battery", "ram", "disk")):
+            return {"actions": [{"action": "get_system_info", "params": {}}], "reply": "Checking system info."}
+        if q.startswith("open "):
+            target = q[5:].strip()
+            for app in ("notepad", "calculator", "paint", "cmd", "explorer", "chrome", "edge", "vscode", "whatsapp"):
+                if app in target:
+                    return {"actions": [{"action": "open_app", "params": {"app": app}}], "reply": f"Opening {app}."}
+        return None
+
+    def _call_model_with_tools(self, model_id: str, messages: list[dict[str, str]]) -> tuple[dict, object]:
+        """Use native Groq/OpenAI tool calling when supported."""
+        tools = get_tool_schemas()
+        create_kwargs: dict = {
+            "model": model_id,
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": "auto",
+            "temperature": 0.2,
+            "max_tokens": 512,
+        }
+        if "gpt-oss" in model_id:
+            create_kwargs["reasoning_effort"] = "low"
+        try:
+            response = self.client.chat.completions.create(**create_kwargs)
+        except TypeError:
+            create_kwargs.pop("reasoning_effort", None)
+            response = self.client.chat.completions.create(**create_kwargs)
+
+        msg = response.choices[0].message
+        tool_calls = getattr(msg, "tool_calls", None) or []
+        if tool_calls:
+            actions = []
+            for tc in tool_calls:
+                fn = tc.function
+                try:
+                    params = json.loads(fn.arguments or "{}")
+                except Exception:
+                    params = {}
+                actions.append({"action": fn.name, "params": params if isinstance(params, dict) else {}})
+            reply = (msg.content or "").strip() or f"Running {actions[0]['action'].replace('_', ' ')}."
+            return {"actions": actions, "reply": reply}, response
+
+        raw = (msg.content or "").strip()
+        return self._parse_json_reply(raw), response
+
     def _call_model(self, model_id: str, messages: list[dict[str, str]], use_json_mode: bool = True) -> tuple[dict, object]:
         create_kwargs: dict = {
             "model": model_id,
@@ -218,18 +274,18 @@ class NovaBrain:
 
         self.history.append({"role": "user", "content": user_text})
         try:
-            save_message("user", user_text)
+            save_message("user", user_text, user_id=self.user_id)
         except Exception as e:
             nova_log.warning(f"save_message(user) failed: {e}")
 
         route = route_query(user_text)
         try:
-            retrieved = search_memory(user_text, limit=4) if route == "rag" else []
+            retrieved = search_memory(user_text, limit=4, user_id=self.user_id) if route == "rag" else []
         except Exception as e:
             nova_log.warning(f"search_memory failed: {e}")
             retrieved = []
         try:
-            facts = get_all_facts()
+            facts = get_all_facts(user_id=self.user_id)
         except Exception as e:
             nova_log.warning(f"get_all_facts failed: {e}")
             facts = {}
@@ -251,16 +307,32 @@ class NovaBrain:
             data = None
             response = None
             last_err: Exception | None = None
-            attempts = [(self.model, True), (self.model, False)] + [(m, True) for m in self.fallback_models]
-            for candidate_model, json_mode in attempts:
+            attempts = [
+                ("tools", self.model, False),
+                ("json", self.model, True),
+                ("json", self.model, False),
+            ] + [("json", m, True) for m in self.fallback_models]
+            for mode, candidate_model, json_mode in attempts:
                 try:
                     used_model = candidate_model
-                    data, response = self._call_model(candidate_model, messages, use_json_mode=json_mode)
+                    if mode == "tools":
+                        data, response = self._call_model_with_tools(candidate_model, messages)
+                    else:
+                        data, response = self._call_model(candidate_model, messages, use_json_mode=json_mode)
                     break
                 except Exception as err:
                     last_err = err
-                    nova_log.warning(f"Model {candidate_model} (json={json_mode}) failed: {err}")
+                    nova_log.warning(f"Model {candidate_model} ({mode}, json={json_mode}) failed: {err}")
             if data is None or response is None:
+                offline = self._offline_fallback(user_text)
+                if offline is not None:
+                    actions = self._normalize_actions(offline)
+                    return {
+                        "action": actions[0]["action"],
+                        "params": actions[0]["params"],
+                        "actions": actions,
+                        "reply": offline["reply"],
+                    }
                 raise last_err or RuntimeError("All Groq models failed")
 
             actions = self._normalize_actions(data)
@@ -268,7 +340,7 @@ class NovaBrain:
             self.last_error = ""
             self.history.append({"role": "assistant", "content": reply})
             try:
-                save_message("assistant", reply)
+                save_message("assistant", reply, user_id=self.user_id)
             except Exception as e:
                 nova_log.warning(f"save_message(assistant) failed: {e}")
 

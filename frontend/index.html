@@ -298,6 +298,15 @@
             </div>
 
             <div class="flex items-center gap-2">
+                <button id="stop-btn" onclick="stopAllNova()" class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-xs font-medium text-rose-200 transition" title="Stop speaking / listening">
+                    Stop
+                </button>
+                <button id="pair-btn" onclick="openPairModal()" class="hidden px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-xs font-medium text-emerald-200 transition">
+                    Pair Laptop
+                </button>
+                <button id="auth-btn" onclick="openAuthModal()" class="hidden px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-zinc-200 transition">
+                    Sign In
+                </button>
                 <button id="settings-btn" onclick="toggleSettings()" class="hidden px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-zinc-200 transition">
                     Backend URL
                 </button>
@@ -305,7 +314,7 @@
                     Wake Nova
                 </button>
                 <div class="w-8 h-8 rounded-full bg-gradient-to-tr from-violet-500 to-sky-400 p-[1.5px]">
-                    <div class="w-full h-full rounded-full bg-[#12121a] flex items-center justify-center text-[11px] font-bold text-white">
+                    <div id="user-avatar" class="w-full h-full rounded-full bg-[#12121a] flex items-center justify-center text-[11px] font-bold text-white">
                         N
                     </div>
                 </div>
@@ -459,11 +468,55 @@
         const DEFAULT_RENDER_URL = "https://nova-ai-9hz3.onrender.com";
         const isLocal = ["localhost", "127.0.0.1"].includes(window.location.hostname);
         let apiBase = isLocal ? "" : (localStorage.getItem("nova_api_base") || DEFAULT_RENDER_URL);
+        let authToken = localStorage.getItem("nova_auth_token") || "";
+        let currentUsername = localStorage.getItem("nova_username") || "";
+
+        function authHeaders(extra = {}) {
+            const h = { ...extra };
+            if (!isLocal && authToken) {
+                h["Authorization"] = `Bearer ${authToken}`;
+            }
+            return h;
+        }
+
+        function updateAuthUI() {
+            if (isLocal) return;
+            const authBtn = document.getElementById("auth-btn");
+            const avatar = document.getElementById("user-avatar");
+            if (authToken && currentUsername) {
+                authBtn.textContent = currentUsername + " (Logout)";
+                avatar.textContent = currentUsername[0].toUpperCase();
+            } else {
+                authBtn.textContent = "Sign In";
+                avatar.textContent = "N";
+            }
+        }
 
         if (!isLocal) {
             document.getElementById("settings-btn").classList.remove("hidden");
+            document.getElementById("pair-btn").classList.remove("hidden");
+            document.getElementById("auth-btn").classList.remove("hidden");
             document.getElementById("header-wake-btn").classList.add("hidden");
             document.getElementById("api-base-input").value = apiBase;
+            updateAuthUI();
+            if (!authToken) {
+                setTimeout(() => openAuthModal(), 150);
+            }
+        }
+
+        function stopAllNova() {
+            if (currentAudio) {
+                try { currentAudio.pause(); currentAudio.currentTime = 0; } catch (_) {}
+                currentAudio = null;
+            }
+            if ("speechSynthesis" in window) {
+                window.speechSynthesis.cancel();
+            }
+            stopBrowserMic();
+            if (isLocal) {
+                fetch(`${apiBase}/api/stop`, { method: "POST" }).catch(() => {});
+            }
+            showToast("Stopped");
         }
 
         function toggleSettings() {
@@ -644,13 +697,30 @@
         }
 
         async function fetchStatus() {
+            if (!isLocal && !authToken) {
+                document.getElementById("status-label").textContent = "sign in required";
+                return;
+            }
             try {
-                const res = await fetch(`${apiBase}/api/status`);
+                const res = await fetch(`${apiBase}/api/status`, { headers: authHeaders() });
+                if (res.status === 401 && !isLocal) {
+                    document.getElementById("status-label").textContent = "sign in required";
+                    openAuthModal();
+                    return;
+                }
                 if (!res.ok) {
                     document.getElementById("status-label").textContent = "backend error " + res.status;
                     return;
                 }
-                applyState(await res.json());
+                const data = await res.json();
+                if (!isLocal && typeof data.companion_online === "boolean") {
+                    const pBtn = document.getElementById("pair-btn");
+                    pBtn.textContent = data.companion_online ? "Laptop: Online" : "Pair Laptop";
+                    pBtn.className = data.companion_online
+                        ? "px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-xs font-medium text-emerald-200 transition"
+                        : "px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-xs font-medium text-amber-200 transition";
+                }
+                applyState(data);
             } catch (err) {
                 document.getElementById("status-label").textContent = "offline";
             }
@@ -686,13 +756,23 @@
             try {
                 const res = await fetch(`${apiBase}/api/command`, {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    headers: authHeaders({ "Content-Type": "application/json" }),
                     body: JSON.stringify({ text }),
                 });
-                if (!res.ok) {
+                if (res.status === 401 && !isLocal) {
+                    openAuthModal();
+                    showToast("Please sign in first.");
+                } else if (!res.ok) {
                     showToast("Backend error: " + res.status);
                 } else {
                     const data = await res.json();
+                    if (data && data.confirm_required) {
+                        showConfirmModal({
+                            action: data.action,
+                            prompt: data.reply,
+                            confirm_id: data.confirm_id,
+                        });
+                    }
                     if (data && data.reply) {
                         speakInBrowser(data.reply, data.audio_base64 || "");
                     }
@@ -886,11 +966,11 @@
         async function refreshDashboardData() {
             try {
                 const [memRes, metRes] = await Promise.all([
-                    fetch(`${apiBase}/api/memory`),
-                    fetch(`${apiBase}/api/metrics`),
+                    fetch(`${apiBase}/api/memory`, { headers: authHeaders() }),
+                    fetch(`${apiBase}/api/metrics`, { headers: authHeaders() }).catch(() => null),
                 ]);
-                const mem = await memRes.json();
-                const met = await metRes.json();
+                const mem = memRes.ok ? await memRes.json() : { facts: {}, notes: [], reminders: [], workflows: [] };
+                const met = (metRes && metRes.ok) ? await metRes.json() : { total_requests: 0, avg_latency_ms: 0, cache_hits: 0 };
 
                 document.getElementById("dash-metrics").innerHTML = `
                     <div class="p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
@@ -936,7 +1016,7 @@
             if (!k || !v) return;
             await fetch(`${apiBase}/api/memory/fact`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: authHeaders({ "Content-Type": "application/json" }),
                 body: JSON.stringify({ key: k, value: v }),
             });
             document.getElementById("fact-key-input").value = "";
@@ -945,11 +1025,94 @@
         }
 
         async function deleteFactItem(key) {
-            await fetch(`${apiBase}/api/memory/fact/${encodeURIComponent(key)}`, { method: "DELETE" });
+            await fetch(`${apiBase}/api/memory/fact/${encodeURIComponent(key)}`, {
+                method: "DELETE",
+                headers: authHeaders(),
+            });
             await refreshDashboardData();
         }
 
+        function openAuthModal() {
+            if (!isLocal && authToken) {
+                authToken = "";
+                currentUsername = "";
+                localStorage.removeItem("nova_auth_token");
+                localStorage.removeItem("nova_username");
+                updateAuthUI();
+                showToast("Signed out");
+                return;
+            }
+            document.getElementById("auth-modal").classList.remove("hidden");
+        }
+        function closeAuthModal() {
+            document.getElementById("auth-modal").classList.add("hidden");
+        }
+
+        async function submitAuth(mode) {
+            const username = document.getElementById("auth-username").value.trim();
+            const password = document.getElementById("auth-password").value;
+            const errBox = document.getElementById("auth-error");
+            errBox.textContent = "";
+            try {
+                const res = await fetch(`${apiBase}/api/auth/${mode}`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ username, password }),
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    errBox.textContent = data.detail || "Authentication failed";
+                    return;
+                }
+                authToken = data.token;
+                currentUsername = data.username;
+                localStorage.setItem("nova_auth_token", authToken);
+                localStorage.setItem("nova_username", currentUsername);
+                updateAuthUI();
+                closeAuthModal();
+                showToast("Welcome, " + currentUsername + "!");
+                fetchStatus();
+            } catch (e) {
+                errBox.textContent = "Cannot reach cloud server.";
+            }
+        }
+
+        async function openPairModal() {
+            if (!authToken) { openAuthModal(); return; }
+            document.getElementById("pair-modal").classList.remove("hidden");
+            await generatePairingCode();
+        }
+        function closePairModal() {
+            document.getElementById("pair-modal").classList.add("hidden");
+        }
+        async function generatePairingCode() {
+            try {
+                const [codeRes, devRes] = await Promise.all([
+                    fetch(`${apiBase}/api/pair/create`, { method: "POST", headers: authHeaders() }),
+                    fetch(`${apiBase}/api/devices`, { headers: authHeaders() }),
+                ]);
+                if (codeRes.ok) {
+                    const c = await codeRes.json();
+                    document.getElementById("pair-code-display").textContent = c.code;
+                }
+                if (devRes.ok) {
+                    const d = await devRes.json();
+                    document.getElementById("pair-devices-list").innerHTML = (d.devices || []).map(dev => `
+                        <div class="flex items-center justify-between p-2 rounded-lg bg-white/[0.04] border border-white/[0.07] text-xs">
+                            <span class="text-zinc-200">${escapeHtml(dev.name)} <span class="text-zinc-500">(${escapeHtml(dev.os_name || "Laptop")})</span></span>
+                            <span class="text-[11px] text-zinc-400">Last seen: ${escapeHtml(dev.last_seen)}</span>
+                        </div>
+                    `).join("") || `<div class="text-xs text-zinc-500">Abhi koi laptop paired nahi hai.</div>`;
+                }
+            } catch (_) {
+                showToast("Could not generate pairing code");
+            }
+        }
+
+        let pendingConfirmId = "";
+
         function showConfirmModal(data) {
+            pendingConfirmId = data.confirm_id || "";
             document.getElementById("confirm-action-name").textContent = (data.action || "Action").replace(/_/g, " ");
             document.getElementById("confirm-action-prompt").textContent = data.prompt || "Kya aap is action ko approve karna chahte hain?";
             document.getElementById("confirm-modal").classList.remove("hidden");
@@ -957,12 +1120,21 @@
 
         async function respondConfirm(approved) {
             document.getElementById("confirm-modal").classList.add("hidden");
+            const cid = pendingConfirmId;
+            pendingConfirmId = "";
             try {
-                await fetch(`${apiBase}/api/confirm`, {
+                const res = await fetch(`${apiBase}/api/confirm`, {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ approved }),
+                    headers: authHeaders({ "Content-Type": "application/json" }),
+                    body: JSON.stringify({ confirm_id: cid, approved }),
                 });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.reply) {
+                        speakInBrowser(data.reply, data.audio_base64 || "");
+                        await fetchStatus();
+                    }
+                }
             } catch (_) {}
         }
 
@@ -1000,6 +1172,45 @@
                     <div class="text-xs font-medium text-zinc-400 mb-1.5">Reminders</div>
                     <div id="dash-reminders" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Auth Modal (Cloud Multi-User Login/Register) -->
+    <div id="auth-modal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="glass-panel w-full max-w-sm rounded-2xl border border-white/15 p-5 space-y-4">
+            <div class="flex items-center justify-between">
+                <h2 class="text-base font-semibold text-white">Nova Cloud Account</h2>
+                <button onclick="closeAuthModal()" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-zinc-300">Close</button>
+            </div>
+            <p class="text-xs text-zinc-400">Har user ki memory, notes, aur paired laptop alag aur private rehte hain.</p>
+            <input id="auth-username" placeholder="Username (min 3 chars)" class="w-full px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs text-white outline-none">
+            <input id="auth-password" type="password" placeholder="Password (min 6 chars)" class="w-full px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-xs text-white outline-none">
+            <div id="auth-error" class="text-xs text-rose-400 min-h-[16px]"></div>
+            <div class="flex gap-2">
+                <button onclick="submitAuth('login')" class="flex-1 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-xs font-medium text-white">Sign In</button>
+                <button onclick="submitAuth('register')" class="flex-1 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-medium text-zinc-200">Create Account</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Pair My Laptop Modal -->
+    <div id="pair-modal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="glass-panel w-full max-w-md rounded-2xl border border-emerald-400/25 p-5 space-y-4">
+            <div class="flex items-center justify-between">
+                <h2 class="text-base font-semibold text-white">Pair Your Laptop</h2>
+                <button onclick="closePairModal()" class="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-zinc-300">Close</button>
+            </div>
+            <p class="text-xs text-zinc-300 leading-relaxed">
+                Apne laptop par <code class="text-emerald-300">install_companion.bat</code> (Windows) ya <code class="text-emerald-300">install_companion.sh</code> (Mac/Linux) chalayein aur yeh code enter karein:
+            </p>
+            <div class="flex items-center justify-between p-3 rounded-xl bg-black/40 border border-emerald-500/30">
+                <span id="pair-code-display" class="text-2xl font-mono font-bold tracking-[0.25em] text-emerald-300">------</span>
+                <button onclick="generatePairingCode()" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-white">New Code</button>
+            </div>
+            <div>
+                <div class="text-xs font-medium text-zinc-400 mb-1.5">Paired Devices</div>
+                <div id="pair-devices-list" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
             </div>
         </div>
     </div>

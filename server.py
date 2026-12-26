@@ -35,7 +35,7 @@ from nova.memory import (
 )
 from nova.observability import get_metrics_summary
 from nova.telegram_bridge import start_telegram_bridge
-from nova.voice import listen, speak, speak_async
+from nova.voice import listen, speak, speak_async, stop_speaking
 from nova.workflows import load_workflows
 
 WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova", "hi nova", "nova start", "start nova", "wake up nova", "start")
@@ -352,7 +352,7 @@ def handle_command(command: str, async_speech: bool = False) -> str:
         else:
             results.append(reply)
 
-    final_reply = " ".join(dict.fromkeys(r for r in results if r)) or reply
+    final_reply = " ".join(r for r in results if r) or reply
     set_status("cloud" if IS_CLOUD else ("listening" if state["is_awake"] else "sleeping"))
     notify_clients("reply", {"reply": final_reply})
     return final_reply
@@ -556,6 +556,14 @@ async def stream_command(
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 
 
+@app.post("/api/stop")
+def stop_nova_action(x_nova_token: str | None = Header(default=None)):
+    _verify_token(x_nova_token)
+    stop_speaking()
+    set_status("listening" if state["is_awake"] else "sleeping")
+    return {"ok": True}
+
+
 @app.post("/api/toggle-sleep")
 def toggle_sleep(x_nova_token: str | None = Header(default=None)):
     _verify_token(x_nova_token)
@@ -565,7 +573,10 @@ def toggle_sleep(x_nova_token: str | None = Header(default=None)):
 
 
 @app.websocket("/ws")
-async def websocket_endpoint(ws: WebSocket):
+async def websocket_endpoint(ws: WebSocket, token: str = ""):
+    if API_TOKEN and token != API_TOKEN:
+        await ws.close(code=4001)
+        return
     await ws.accept()
     active_ws.add(ws)
     try:

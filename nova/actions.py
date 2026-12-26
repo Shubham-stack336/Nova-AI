@@ -8,6 +8,7 @@ import imaplib
 from io import BytesIO
 import os
 from pathlib import Path
+import platform
 import shutil
 import smtplib
 import subprocess
@@ -133,11 +134,39 @@ def open_app(app: str = "") -> str:
         return f"Main abhi sirf yeh apps khol sakti hoon: {supported}."
 
     if key == "whatsapp":
-        if _is_whatsapp_desktop_installed():
+        if platform.system() == "Windows" and _is_whatsapp_desktop_installed():
             os.system("start whatsapp:")
             return "WhatsApp Desktop khol diya hai."
         webbrowser.open("https://web.whatsapp.com")
-        return "WhatsApp Desktop installed nahi mila, isliye WhatsApp Web khol diya hai."
+        return "WhatsApp Web khol diya hai."
+
+    sys_name = platform.system()
+    if sys_name == "Darwin":
+        mac_map = {
+            "chrome": "Google Chrome",
+            "vscode": "Visual Studio Code",
+            "calculator": "Calculator",
+            "notepad": "TextEdit",
+            "explorer": "Finder",
+            "cmd": "Terminal",
+        }
+        target_app = mac_map.get(key, key.title())
+        res = subprocess.run(["open", "-a", target_app], capture_output=True, text=True)
+        return f"{key} khol diya hai." if res.returncode == 0 else f"{key} is Mac par nahi mila."
+    if sys_name == "Linux":
+        linux_map = {
+            "chrome": "google-chrome",
+            "vscode": "code",
+            "calculator": "gnome-calculator",
+            "notepad": "gedit",
+            "explorer": "xdg-open",
+            "cmd": "x-terminal-emulator",
+        }
+        cmd_bin = shutil.which(linux_map.get(key, key))
+        if not cmd_bin:
+            return f"{key} is Linux system par installed nahi mila."
+        subprocess.Popen([cmd_bin], shell=False)
+        return f"{key} khol diya hai."
 
     launch_cmd, exe_name = APP_ALLOWLIST[key]
     try:
@@ -160,14 +189,79 @@ def close_app(app: str = "") -> str:
     if key not in APP_ALLOWLIST:
         return f"Main {app} ko close nahi kar sakti kyunki woh allowed list mein nahi hai."
     _, exe_name = APP_ALLOWLIST[key]
-    result = subprocess.run(
-        ["taskkill", "/IM", exe_name, "/F"],
-        capture_output=True,
-        text=True,
-    )
+    sys_name = platform.system()
+    if sys_name == "Windows":
+        result = subprocess.run(["taskkill", "/IM", exe_name, "/F"], capture_output=True, text=True)
+    else:
+        proc_name = exe_name.replace(".exe", "")
+        result = subprocess.run(["pkill", "-f", proc_name], capture_output=True, text=True)
     if result.returncode == 0:
         return f"{key} band kar diya hai."
     return f"{key} shayad pehle se band hai."
+
+
+def find_file(query: str = "", folder: str = "") -> str:
+    """Find files matching query across Desktop, Documents, Downloads, and workspace."""
+    q = (query or "").strip().lower()
+    if not q:
+        return "Kaunsi file dhoondhni hai?"
+    roots = [Path(folder)] if folder and Path(folder).exists() else [
+        Path("workspace"),
+        Path.home() / "Desktop",
+        Path.home() / "Documents",
+        Path.home() / "Downloads",
+    ]
+    matches: list[str] = []
+    for root in roots:
+        if not root.exists():
+            continue
+        try:
+            for item in root.rglob("*"):
+                if item.is_file() and q in item.name.lower():
+                    matches.append(str(item))
+                    if len(matches) >= 8:
+                        break
+        except Exception:
+            continue
+        if len(matches) >= 8:
+            break
+    if not matches:
+        return f"'{query}' naam ki koi file nahi mili."
+    return "Yeh files mili hain: " + " | ".join(matches)
+
+
+def open_file(name: str = "") -> str:
+    """Find and open a file with the system default application."""
+    q = (name or "").strip()
+    if not q:
+        return "Kaunsi file kholni hai?"
+    candidate = Path(q)
+    target: Path | None = candidate if candidate.exists() and candidate.is_file() else None
+    if target is None:
+        roots = [Path("workspace"), Path.home() / "Desktop", Path.home() / "Documents", Path.home() / "Downloads"]
+        ql = q.lower()
+        for root in roots:
+            if not root.exists():
+                continue
+            for item in root.rglob("*"):
+                if item.is_file() and ql in item.name.lower():
+                    target = item
+                    break
+            if target is not None:
+                break
+    if target is None:
+        return f"'{name}' file nahi mili."
+    try:
+        sys_name = platform.system()
+        if sys_name == "Windows":
+            os.startfile(str(target))  # type: ignore[attr-defined]
+        elif sys_name == "Darwin":
+            subprocess.Popen(["open", str(target)])
+        else:
+            subprocess.Popen(["xdg-open", str(target)])
+        return f"File khol di hai: {target.name}"
+    except Exception as e:
+        return f"File kholne mein error aaya: {e}"
 
 
 def open_website(site: str = "") -> str:
@@ -852,6 +946,8 @@ ALLOWED_ACTIONS = {
     "get_calendar_events": list_upcoming_events,
     "create_calendar_event": create_calendar_event,
     "morning_briefing": morning_briefing,
+    "find_file": find_file,
+    "open_file": open_file,
 }
 
 
