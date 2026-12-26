@@ -12,3 +12,4 @@ credentials.json
 token.json
 nova_traces.jsonl
 nova_background.log
+nova.log

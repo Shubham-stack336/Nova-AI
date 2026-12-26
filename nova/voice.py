@@ -4,6 +4,7 @@ import os
 import threading
 import time
 from dotenv import load_dotenv
+from nova.logger import nova_log
 try:
     import edge_tts
 except Exception:
@@ -97,6 +98,7 @@ def speak(text: str) -> None:
                 if os.path.exists(TEMP_AUDIO):
                     os.remove(TEMP_AUDIO)
         except Exception as e:
+            nova_log.warning(f"edge-tts failed, switching to offline TTS: {e}")
             print(f"(edge-tts failed: {e}. Switching to offline voice...)")
             _speak_offline(text)
 
@@ -140,22 +142,35 @@ def _transcribe_audio(audio) -> str:
     return _recognizer.recognize_google(audio, language="en-IN")
 
 
+_mic_warned = False
+
+
 def listen(prompt: str = "Listening...", silent_errors: bool = False) -> str:
-    """Listen to the microphone and return recognized text."""
-    global _is_calibrated
+    """Listen to the microphone and return recognized text without crashing if mic/net is missing."""
+    global _is_calibrated, _mic_warned
     if sr is None or _recognizer is None:
         time.sleep(5)
         return ""
-    with sr.Microphone(sample_rate=16000) as source:
-        if prompt:
-            print(f"\n{prompt}")
-        if not _is_calibrated:
-            _recognizer.adjust_for_ambient_noise(source, duration=0.5)
-            _is_calibrated = True
-        try:
-            audio = _recognizer.listen(source, timeout=6, phrase_time_limit=10)
-        except sr.WaitTimeoutError:
-            return ""
+    try:
+        with sr.Microphone(sample_rate=16000) as source:
+            _mic_warned = False
+            if prompt:
+                print(f"\n{prompt}")
+            if not _is_calibrated:
+                _recognizer.adjust_for_ambient_noise(source, duration=0.4)
+                _is_calibrated = True
+            try:
+                audio = _recognizer.listen(source, timeout=6, phrase_time_limit=10)
+            except sr.WaitTimeoutError:
+                return ""
+    except (OSError, AttributeError) as e:
+        if not _mic_warned:
+            msg = "Microphone nahi mila ya disabled hai. Text chat se commands use karein."
+            print(f"Nova: {msg}")
+            nova_log.error(f"Microphone unavailable: {e}")
+            _mic_warned = True
+        time.sleep(5)
+        return ""
 
     try:
         text = _transcribe_audio(audio)
@@ -167,5 +182,9 @@ def listen(prompt: str = "Listening...", silent_errors: bool = False) -> str:
             print("Nova: (Could not understand audio)")
         return ""
     except sr.RequestError as e:
-        print(f"Nova: Speech service error: {e}")
+        nova_log.error(f"Speech recognition network error: {e}")
+        print("Nova: Internet connection missing hai ya speech service unavailable hai.")
+        return ""
+    except Exception as e:
+        nova_log.error(f"Unexpected voice listen error: {e}")
         return ""

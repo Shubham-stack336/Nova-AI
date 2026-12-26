@@ -18,8 +18,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 import uvicorn
 
-from nova.actions import RISKY_ACTIONS, execute_action, resolve_email_recipient
+from nova.actions import RISKY_ACTIONS, execute_action, resolve_email_recipient, resolve_whatsapp_recipient
 from nova.brain import NovaBrain
+from nova.logger import nova_log
 from nova.memory import (
     get_all_facts,
     get_due_reminders,
@@ -188,6 +189,19 @@ def ask_confirmation(action: str, params: dict) -> bool:
         answer = listen(prompt="Waiting for email confirmation (haan/naa)...")
         return any(word in answer.lower().strip() for word in CONFIRM_WORDS)
 
+    if action == "send_whatsapp":
+        digits, info = resolve_whatsapp_recipient(params.get("contact", ""))
+        if not digits:
+            set_status("speaking")
+            speak(info)
+            return False
+        body = params.get("message", "")
+        set_status("speaking")
+        speak(f"Kya main WhatsApp par {info} ko yeh message bhejun: {body}? Haan ya naa bolein.")
+        set_status("listening")
+        answer = listen(prompt="Waiting for WhatsApp confirmation (haan/naa)...")
+        return any(word in answer.lower().strip() for word in CONFIRM_WORDS)
+
     target = params.get("name", "this item") if action == "delete_file" else "your PC"
     set_status("speaking")
     speak(f"Warning: Are you sure you want to {action.replace('_', ' ')} {target}? Say yes to confirm.")
@@ -253,15 +267,21 @@ def handle_command(command: str, async_speech: bool = False) -> str:
             continue
 
         if action in RISKY_ACTIONS:
-            if async_speech and action == "send_email":
-                recipient, info = resolve_email_recipient(params.get("to", ""))
-                if not recipient:
-                    say(info)
-                    results.append(info)
-                else:
+            if async_speech and action in ("send_email", "send_whatsapp"):
+                if action == "send_email":
+                    target_val, info = resolve_email_recipient(params.get("to", ""))
                     subj = params.get("subject", "Message from Nova AI")
                     body = params.get("body", "")
                     prompt_msg = f"Kya main {info} ko subject '{subj}' ke saath yeh message bhejun: {body}? Bhejne ke liye 'haan' bolein."
+                else:
+                    target_val, info = resolve_whatsapp_recipient(params.get("contact", ""))
+                    body = params.get("message", "")
+                    prompt_msg = f"Kya main WhatsApp par {info} ko yeh message bhejun: {body}? Bhejne ke liye 'haan' bolein."
+
+                if not target_val:
+                    say(info)
+                    results.append(info)
+                else:
                     pending_confirmation = {"action": action, "params": params}
                     save_message("assistant", prompt_msg)
                     set_status("speaking")
