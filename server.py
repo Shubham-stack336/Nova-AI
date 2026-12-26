@@ -37,7 +37,12 @@ from nova.voice import listen, speak, speak_async
 WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova", "hi nova", "nova start", "start nova", "wake up nova", "start")
 SLEEP_WORDS = ("nova stop", "stop listening", "nova sleep", "go to sleep", "so jao", "nova exit", "exit nova", "no exit", "nova band", "band ho ja", "quit nova", "exit")
 HARD_EXIT_WORDS = ("nova terminate permanently", "shutdown nova service")
-CONFIRM_WORDS = ("yes", "yeah", "haan", "ha", "confirm", "kar do", "sure", "ok")
+CONFIRM_WORDS = (
+    "yes", "yeah", "yep", "yup", "haan", "haa", "ha", "han", "huh",
+    "uh huh", "uh-huh", "confirm", "kar do", "bhej do", "send",
+    "sure", "ok", "okay", "ji", "theek hai", "thik hai",
+)
+DENY_WORDS = ("no", "nahi", "naa", "na", "cancel", "mat bhejo", "ruko", "don't")
 SPEAK_RESULT_ACTIONS = {
     "get_time_date",
     "take_screenshot",
@@ -174,6 +179,15 @@ def extract_wake_command(text: str) -> tuple[bool, str]:
 pending_confirmation: dict | None = None
 
 
+def _is_confirmed(answer: str) -> bool:
+    cleaned = answer.lower().strip(" .!?,")
+    if not cleaned:
+        return False
+    if any(w == cleaned or f" {w} " in f" {cleaned} " for w in DENY_WORDS):
+        return False
+    return any(w == cleaned or w in cleaned for w in CONFIRM_WORDS)
+
+
 def ask_confirmation(action: str, params: dict) -> bool:
     if action == "send_email":
         recipient, info = resolve_email_recipient(params.get("to", ""))
@@ -185,11 +199,7 @@ def ask_confirmation(action: str, params: dict) -> bool:
         body = params.get("body", "")
         set_status("speaking")
         speak(f"Kya main {info} ko subject '{subj}' ke saath yeh message bhejun: {body}? Haan ya naa bolein.")
-        set_status("listening")
-        answer = listen(prompt="Waiting for email confirmation (haan/naa)...")
-        return any(word in answer.lower().strip() for word in CONFIRM_WORDS)
-
-    if action == "send_whatsapp":
+    elif action == "send_whatsapp":
         digits, info = resolve_whatsapp_recipient(params.get("contact", ""))
         if not digits:
             set_status("speaking")
@@ -198,16 +208,17 @@ def ask_confirmation(action: str, params: dict) -> bool:
         body = params.get("message", "")
         set_status("speaking")
         speak(f"Kya main WhatsApp par {info} ko yeh message bhejun: {body}? Haan ya naa bolein.")
-        set_status("listening")
-        answer = listen(prompt="Waiting for WhatsApp confirmation (haan/naa)...")
-        return any(word in answer.lower().strip() for word in CONFIRM_WORDS)
+    else:
+        target = params.get("name", "this item") if action == "delete_file" else "your PC"
+        set_status("speaking")
+        speak(f"Warning: Are you sure you want to {action.replace('_', ' ')} {target}? Say yes to confirm.")
 
-    target = params.get("name", "this item") if action == "delete_file" else "your PC"
-    set_status("speaking")
-    speak(f"Warning: Are you sure you want to {action.replace('_', ' ')} {target}? Say yes to confirm.")
     set_status("listening")
-    answer = listen(prompt="Waiting for confirmation (yes/no)...")
-    return any(word in answer.lower().strip() for word in CONFIRM_WORDS)
+    answer = listen(prompt="Waiting for confirmation (haan/naa)...")
+    if not answer.strip():
+        answer = listen(prompt="Dubara bolein (haan/naa)...")
+    nova_log.info(f"Confirmation heard for {action}: {answer!r}")
+    return _is_confirmed(answer)
 
 
 def _shutdown_now() -> None:
@@ -242,10 +253,10 @@ def handle_command(command: str, async_speech: bool = False) -> str:
     if pending_confirmation is not None:
         pending = pending_confirmation
         pending_confirmation = None
-        if any(word in lowered for word in CONFIRM_WORDS):
+        if _is_confirmed(lowered):
             result = execute_action(pending["action"], pending["params"])
         else:
-            result = "Okay, email cancel kar diya hai."
+            result = "Okay, message cancel kar diya hai."
         save_message("assistant", result)
         set_status("speaking")
         (speak_async if async_speech else speak)(result)

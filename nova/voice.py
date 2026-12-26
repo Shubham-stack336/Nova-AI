@@ -42,7 +42,6 @@ _HALLUCINATIONS = {
     "thanks for watching.",
     "you",
     "bye.",
-    "okay.",
     ".",
 }
 
