@@ -22,6 +22,7 @@ from nova.actions import RISKY_ACTIONS, execute_action, resolve_email_recipient,
 from nova.brain import NovaBrain
 from nova.logger import nova_log
 from nova.memory import (
+    delete_fact,
     get_all_facts,
     get_due_reminders,
     get_recent_messages,
@@ -29,10 +30,13 @@ from nova.memory import (
     list_notes,
     list_reminders,
     mark_reminder_triggered,
+    save_fact,
     save_message,
 )
 from nova.observability import get_metrics_summary
+from nova.telegram_bridge import start_telegram_bridge
 from nova.voice import listen, speak, speak_async
+from nova.workflows import load_workflows
 
 WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova", "hi nova", "nova start", "start nova", "wake up nova", "start")
 SLEEP_WORDS = ("nova stop", "stop listening", "nova sleep", "go to sleep", "so jao", "nova exit", "exit nova", "no exit", "nova band", "band ho ja", "quit nova", "exit")
@@ -178,6 +182,8 @@ def extract_wake_command(text: str) -> tuple[bool, str]:
 
 
 pending_confirmation: dict | None = None
+_ui_confirm_event = threading.Event()
+_ui_confirm_result = {"approved": False}
 
 
 def _is_confirmed(answer: str) -> bool:
@@ -190,6 +196,7 @@ def _is_confirmed(answer: str) -> bool:
 
 
 def ask_confirmation(action: str, params: dict) -> bool:
+    prompt_text = ""
     if action == "send_email":
         recipient, info = resolve_email_recipient(params.get("to", ""))
         if not recipient:
@@ -198,8 +205,9 @@ def ask_confirmation(action: str, params: dict) -> bool:
             return False
         subj = params.get("subject", "Message from Nova AI")
         body = params.get("body", "")
+        prompt_text = f"Kya main {info} ko subject '{subj}' ke saath yeh message bhejun: {body}?"
         set_status("speaking")
-        speak(f"Kya main {info} ko subject '{subj}' ke saath yeh message bhejun: {body}? Haan ya naa bolein.")
+        speak(f"{prompt_text} Haan ya naa bolein.")
     elif action == "send_whatsapp":
         digits, info = resolve_whatsapp_recipient(params.get("contact", ""))
         if not digits:
@@ -207,12 +215,25 @@ def ask_confirmation(action: str, params: dict) -> bool:
             speak(info)
             return False
         body = params.get("message", "")
+        prompt_text = f"Kya main WhatsApp par {info} ko yeh message bhejun: {body}?"
         set_status("speaking")
-        speak(f"Kya main WhatsApp par {info} ko yeh message bhejun: {body}? Haan ya naa bolein.")
+        speak(f"{prompt_text} Haan ya naa bolein.")
     else:
         target = params.get("name", "this item") if action == "delete_file" else "your PC"
+        prompt_text = f"Are you sure you want to {action.replace('_', ' ')} {target}?"
         set_status("speaking")
-        speak(f"Warning: Are you sure you want to {action.replace('_', ' ')} {target}? Say yes to confirm.")
+        speak(f"Warning: {prompt_text} Say yes to confirm.")
+
+    if active_ws:
+        _ui_confirm_event.clear()
+        _ui_confirm_result["approved"] = False
+        notify_clients(
+            "confirm_request",
+            {"action": action, "params": params, "prompt": prompt_text},
+        )
+        if _ui_confirm_event.wait(timeout=20):
+            return bool(_ui_confirm_result.get("approved", False))
+        return False
 
     set_status("listening")
     answer = listen(prompt="Waiting for confirmation (haan/naa)...")
@@ -410,6 +431,7 @@ async def lifespan(app: FastAPI):
     if not IS_CLOUD:
         threading.Thread(target=voice_loop, daemon=True).start()
     threading.Thread(target=reminder_loop, daemon=True).start()
+    start_telegram_bridge(handle_command)
     yield
 
 
@@ -424,6 +446,15 @@ app.add_middleware(
 
 class CommandRequest(BaseModel):
     text: str
+
+
+class FactRequest(BaseModel):
+    key: str
+    value: str
+
+
+class ConfirmRequest(BaseModel):
+    approved: bool
 
 
 @app.get("/")
@@ -444,6 +475,38 @@ def get_metrics():
     return summary
 
 
+@app.get("/api/memory")
+def get_memory_snapshot():
+    return {
+        "facts": get_all_facts(),
+        "notes": list_notes(limit=20),
+        "reminders": [{"text": t, "time": tm} for t, tm in list_reminders(limit=20)],
+        "workflows": sorted(load_workflows().keys()),
+    }
+
+
+@app.post("/api/memory/fact")
+def upsert_fact(req: FactRequest, x_nova_token: str | None = Header(default=None)):
+    _verify_token(x_nova_token)
+    save_fact(req.key, req.value)
+    return {"ok": True, "facts": get_all_facts()}
+
+
+@app.delete("/api/memory/fact/{key}")
+def remove_fact(key: str, x_nova_token: str | None = Header(default=None)):
+    _verify_token(x_nova_token)
+    delete_fact(key)
+    return {"ok": True, "facts": get_all_facts()}
+
+
+@app.post("/api/confirm")
+def submit_ui_confirmation(req: ConfirmRequest, x_nova_token: str | None = Header(default=None)):
+    _verify_token(x_nova_token)
+    _ui_confirm_result["approved"] = bool(req.approved)
+    _ui_confirm_event.set()
+    return {"ok": True, "approved": _ui_confirm_result["approved"]}
+
+
 @app.post("/api/command")
 def send_command(
     req: CommandRequest,
@@ -458,7 +521,10 @@ def send_command(
         return {"reply": ""}
     cache_key = text.lower()
     cached = _cache_get(cache_key)
-    if cached and len(text.split()) <= 5 and not any(w in cache_key for w in ("time", "screen", "note", "reminder", "whatsapp", "email", "open", "close")):
+    if cached and len(text.split()) <= 5 and not any(
+        w in cache_key
+        for w in ("time", "screen", "note", "reminder", "whatsapp", "email", "open", "close", "briefing", "calendar", "workflow", "clipboard", "window", "search", "docs", "organize")
+    ):
         return {"reply": cached, "cached": True}
     reply = handle_command(text, async_speech=True)
     _cache_set(cache_key, reply, ttl=60)

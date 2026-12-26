@@ -15,10 +15,13 @@ import time
 import urllib.parse
 import webbrowser
 from groq import Groq
+from nova.calendar_client import create_calendar_event, list_upcoming_events
 from nova.contacts import find_contacts
 from nova.gmail_client import fetch_recent_gmails, send_gmail_oauth
+from nova.knowledge import query_docs, web_search
 from nova.logger import nova_log
 from nova.memory import add_note, add_reminder, get_all_facts, list_notes, list_reminders, save_fact as db_save_fact
+from nova.workflows import list_workflows, load_workflows, organize_folder
 import re
 import urllib.request
 
@@ -694,6 +697,123 @@ def check_messages() -> str:
     return f"WhatsApp: {wa} | Email: {em}"
 
 
+def get_clipboard() -> str:
+    """Read current text from the Windows clipboard."""
+    try:
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Get-Clipboard"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        text = proc.stdout.strip()
+        if not text:
+            return "Clipboard abhi khali hai."
+        return f"Clipboard content: {text[:1500]}"
+    except Exception as e:
+        return f"Clipboard padhne mein error aaya: {e}"
+
+
+def set_clipboard(text: str = "") -> str:
+    """Copy text to the Windows clipboard."""
+    if not text:
+        return "Clipboard mein copy karne ke liye text batayein."
+    try:
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $input"],
+            input=text,
+            text=True,
+            timeout=5,
+            check=True,
+        )
+        return "Text clipboard par copy kar diya gaya hai."
+    except Exception as e:
+        return f"Clipboard par copy karne mein error aaya: {e}"
+
+
+def window_control(action: str = "list", target: str = "") -> str:
+    """Manage open desktop windows: list, minimize_all, switch, maximize, minimize, focus."""
+    act = (action or "list").strip().lower()
+    if act == "list":
+        try:
+            proc = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "Get-Process | Where-Object {$_.MainWindowTitle -ne ''} | Select-Object -ExpandProperty MainWindowTitle",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            titles = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+            if not titles:
+                return "Koi visible window title nahi mila."
+            return "Open windows: " + ", ".join(titles[:12])
+        except Exception as e:
+            return f"Windows list karne mein error aaya: {e}"
+
+    if act == "focus" and target.strip():
+        safe_target = target.strip().replace("'", "''")
+        ps = (
+            "$wshell = New-Object -ComObject WScript.Shell; "
+            f"$p = Get-Process | Where-Object {{$_.MainWindowTitle -like '*{safe_target}*'}} | Select-Object -First 1; "
+            "if ($p) { $wshell.AppActivate($p.Id) | Out-Null; 'OK' } else { 'NOT_FOUND' }"
+        )
+        try:
+            proc = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=5)
+            if "OK" in proc.stdout:
+                return f"'{target}' window par focus kar diya hai."
+            return f"'{target}' naam ki koi open window nahi mili."
+        except Exception as e:
+            return f"Window focus karne mein error aaya: {e}"
+
+    pg = _get_pyautogui()
+    if pg is None:
+        return "Window control ke liye pyautogui available nahi hai."
+    if act in {"minimize_all", "desktop"}:
+        pg.hotkey("win", "d")
+        return "Sabhi windows minimize kar di hain."
+    if act == "switch":
+        pg.hotkey("alt", "tab")
+        return "Window switch kar di hai."
+    if act == "maximize":
+        pg.hotkey("win", "up")
+        return "Active window maximize kar di hai."
+    if act == "minimize":
+        pg.hotkey("win", "down")
+        return "Active window minimize kar di hai."
+    return "Supported window actions: list, focus, minimize_all, switch, maximize, minimize."
+
+
+def run_workflow(name: str = "") -> str:
+    """Execute a saved multi-step workflow (e.g. work_mode, study_mode, relax_mode, morning_routine)."""
+    key = (name or "").strip().lower().replace(" ", "_")
+    workflows = load_workflows()
+    if not key or key not in workflows:
+        available = ", ".join(sorted(workflows.keys()))
+        return f"Workflow '{name}' nahi mila. Available workflows: {available}"
+    steps = workflows[key]
+    results = []
+    for step in steps:
+        act = step.get("action", "")
+        params = step.get("params", {}) if isinstance(step.get("params"), dict) else {}
+        if act == "run_workflow":
+            continue
+        results.append(execute_action(act, params))
+    return f"Workflow '{key}' complete: " + " | ".join(results)
+
+
+def morning_briefing() -> str:
+    """Provide a daily briefing: date/time, pending reminders, calendar events, and recent emails."""
+    parts = [get_time_date(), get_reminders()]
+    if Path("credentials.json").exists():
+        parts.append(list_upcoming_events(max_results=3))
+        parts.append(check_emails(limit=3))
+    return " | ".join(parts)
+
+
 ALLOWED_ACTIONS = {
     "open_app": open_app,
     "close_app": close_app,
@@ -721,6 +841,17 @@ ALLOWED_ACTIONS = {
     "check_messages": check_messages,
     "write_code": write_code,
     "play_youtube": play_youtube,
+    "get_clipboard": get_clipboard,
+    "set_clipboard": set_clipboard,
+    "window_control": window_control,
+    "run_workflow": run_workflow,
+    "list_workflows": list_workflows,
+    "organize_folder": organize_folder,
+    "web_search": web_search,
+    "query_docs": query_docs,
+    "get_calendar_events": list_upcoming_events,
+    "create_calendar_event": create_calendar_event,
+    "morning_briefing": morning_briefing,
 }
 
 

@@ -55,6 +55,17 @@ Allowed values for "action" inside "actions":
 - "check_emails": params {"full": false} (Use when user asks email/mail par kis ka message aaya / check mail. Set full=true if user says poora mail padho.)
 - "check_messages": params {} (Use when user asks generally koi naya message aaya hai kya / kis ka message aaya without naming WhatsApp or Email.)
 - "write_code": params {"filename": "<e.g. app.py or index.html>", "code": "<clean working code>"}
+- "get_clipboard": params {}
+- "set_clipboard": params {"text": "<text to copy>"}
+- "window_control": params {"action": "<list|focus|minimize_all|switch|maximize|minimize>", "target": "<optional window title>"}
+- "run_workflow": params {"name": "<work_mode|study_mode|relax_mode|morning_routine|custom_name>"}
+- "list_workflows": params {}
+- "organize_folder": params {"folder": "<Downloads|Desktop|workspace>"}
+- "web_search": params {"query": "<live search query>"}
+- "query_docs": params {"query": "<question about local workspace/docs files>"}
+- "get_calendar_events": params {"max_results": 5}
+- "create_calendar_event": params {"summary": "<event title>", "start_iso": "<optional ISO datetime>", "duration_minutes": 30}
+- "morning_briefing": params {}
 
 Multi-step rule:
 - If the user asks for multiple tasks in one sentence (e.g., "save a note and set a reminder", "open chrome and search youtube"), include multiple items in "actions" in order.

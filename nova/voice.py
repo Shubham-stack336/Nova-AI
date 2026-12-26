@@ -60,6 +60,18 @@ _mic_warned = False
 _groq_key = os.getenv("GROQ_API_KEY")
 _groq_client = Groq(api_key=_groq_key) if _groq_key else None
 _speak_lock = threading.Lock()
+_stop_speech_event = threading.Event()
+
+
+def stop_speaking() -> None:
+    """Interrupt ongoing TTS playback immediately (barge-in support)."""
+    _stop_speech_event.set()
+    if pygame is not None:
+        try:
+            if pygame.mixer.get_init():
+                pygame.mixer.music.stop()
+        except Exception:
+            pass
 
 
 async def _generate_speech(text: str, output_file: str) -> None:
@@ -86,14 +98,19 @@ def speak(text: str) -> None:
     if edge_tts is None or pygame is None:
         return
     with _speak_lock:
+        _stop_speech_event.clear()
         try:
             asyncio.run(_generate_speech(text, TEMP_AUDIO))
+            if _stop_speech_event.is_set():
+                return
             pygame.mixer.init(frequency=24000)
             try:
                 pygame.mixer.music.load(TEMP_AUDIO)
                 pygame.mixer.music.play()
-                while pygame.mixer.music.get_busy():
+                while pygame.mixer.music.get_busy() and not _stop_speech_event.is_set():
                     time.sleep(0.03)
+                if _stop_speech_event.is_set():
+                    pygame.mixer.music.stop()
             finally:
                 pygame.mixer.music.unload()
                 pygame.mixer.quit()
@@ -106,9 +123,10 @@ def speak(text: str) -> None:
 
 
 def speak_async(text: str) -> None:
-    """Speak without blocking HTTP/WebSocket responses."""
+    """Speak without blocking HTTP/WebSocket responses, interrupting previous speech."""
     if not text:
         return
+    stop_speaking()
     threading.Thread(target=speak, args=(text,), daemon=True).start()
 
 

@@ -265,6 +265,15 @@ def get_all_facts() -> dict[str, str]:
     return {row["key"]: row["value"] for row in rows}
 
 
+def delete_fact(key: str) -> bool:
+    clean_key = key.strip().lower().replace(" ", "_")
+    if not clean_key:
+        return False
+    p = _ph()
+    _execute(f"DELETE FROM facts WHERE key = {p}", (clean_key,))
+    return True
+
+
 def add_note(content: str) -> None:
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     p = _ph()

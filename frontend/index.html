@@ -243,9 +243,13 @@
             </div>
 
             <!-- Wake / Home Button -->
-            <button onclick="showHero()" class="w-full py-2.5 px-3.5 rounded-xl bg-gradient-to-r from-violet-600/20 to-indigo-600/20 hover:from-violet-600/35 hover:to-indigo-600/35 border border-violet-500/35 hover:border-violet-400/60 text-sm font-medium text-white flex items-center justify-center gap-2 transition shadow-[0_0_20px_rgba(139,92,246,0.12)] active:scale-[0.98] mb-4">
+            <button onclick="showHero()" class="w-full py-2.5 px-3.5 rounded-xl bg-gradient-to-r from-violet-600/20 to-indigo-600/20 hover:from-violet-600/35 hover:to-indigo-600/35 border border-violet-500/35 hover:border-violet-400/60 text-sm font-medium text-white flex items-center justify-center gap-2 transition shadow-[0_0_20px_rgba(139,92,246,0.12)] active:scale-[0.98] mb-2.5">
                 <i data-lucide="sparkles" class="w-4 h-4 text-violet-300"></i>
                 <span>Home / Quick Start</span>
+            </button>
+            <button onclick="openDashboardModal()" class="w-full py-2 px-3.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-zinc-200 flex items-center justify-center gap-2 transition mb-4">
+                <i data-lucide="layout-dashboard" class="w-3.5 h-3.5 text-indigo-300"></i>
+                <span>Memory & Dashboard</span>
             </button>
 
             <!-- Memory Tabs -->
@@ -425,16 +429,20 @@
             <div class="voice-pulse-ring"></div>
             <div class="echo-orb w-28 h-28"></div>
         </div>
-        <h3 id="voice-modal-title" class="text-xl font-semibold text-white mb-2">Tap Mic to Speak</h3>
-        <p id="voice-modal-sub" class="text-sm text-zinc-400 mb-8 text-center max-w-sm">
-            Speak naturally to Nova AI in English or Hinglish.
+        <h3 id="voice-modal-title" class="text-xl font-semibold text-white mb-2">Listening...</h3>
+        <p id="voice-modal-sub" class="text-sm text-zinc-400 mb-6 text-center max-w-sm">
+            Speak naturally to Nova AI in English or Hinglish. Continuous mode is ON.
         </p>
+        <label class="flex items-center gap-2 text-xs text-zinc-300 mb-6 cursor-pointer select-none">
+            <input id="voice-continuous-toggle" type="checkbox" checked class="accent-violet-500 w-3.5 h-3.5">
+            <span>Continuous hands-free listening</span>
+        </label>
         <div class="flex items-center gap-4">
-            <button id="voice-mic-btn" onclick="startBrowserMic()" class="px-5 py-2.5 rounded-full bg-violet-600 hover:bg-violet-500 text-xs font-semibold text-white shadow-lg transition flex items-center gap-2">
+            <button id="voice-mic-btn" onclick="toggleBrowserMic()" class="px-5 py-2.5 rounded-full bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white shadow-lg transition flex items-center gap-2">
                 <i data-lucide="mic" class="w-4 h-4"></i>
-                <span>Start Listening</span>
+                <span id="voice-mic-label">Listening (Tap to Pause)</span>
             </button>
-            <button onclick="closeVoiceModal()" class="w-11 h-11 rounded-full bg-white/10 hover:bg-rose-500/20 hover:text-rose-400 flex items-center justify-center text-zinc-300 transition">
+            <button onclick="closeVoiceModal()" class="w-11 h-11 rounded-full bg-white/10 hover:bg-rose-500/20 hover:text-rose-400 flex items-center justify-center text-zinc-300 transition" aria-label="Close voice modal">
                 <i data-lucide="x" class="w-5 h-5"></i>
             </button>
         </div>
@@ -680,38 +688,109 @@
             fetchStatus();
         }
 
-        function openVoiceModal() {
-            document.getElementById("voice-modal").classList.remove("hidden");
+        let activeRecognition = null;
+        let isVoiceListening = false;
+        let voiceModalOpen = false;
+
+        function setVoiceBtnUI(listening) {
+            const btn = document.getElementById("voice-mic-btn");
+            const label = document.getElementById("voice-mic-label");
+            const title = document.getElementById("voice-modal-title");
+            if (listening) {
+                title.textContent = "Listening...";
+                btn.classList.remove("bg-violet-600", "hover:bg-violet-500");
+                btn.classList.add("bg-rose-600", "hover:bg-rose-500");
+                if (label) label.textContent = "Listening (Tap to Pause)";
+            } else {
+                title.textContent = "Paused";
+                btn.classList.remove("bg-rose-600", "hover:bg-rose-500");
+                btn.classList.add("bg-violet-600", "hover:bg-violet-500");
+                if (label) label.textContent = "Start Listening";
+            }
         }
+
+        function openVoiceModal() {
+            voiceModalOpen = true;
+            document.getElementById("voice-modal").classList.remove("hidden");
+            startBrowserMic();
+        }
+
         function closeVoiceModal() {
+            voiceModalOpen = false;
+            stopBrowserMic();
             document.getElementById("voice-modal").classList.add("hidden");
+        }
+
+        function stopBrowserMic() {
+            isVoiceListening = false;
+            if (activeRecognition) {
+                try { activeRecognition.onend = null; activeRecognition.stop(); } catch (_) {}
+                activeRecognition = null;
+            }
+            setVoiceBtnUI(false);
+        }
+
+        function toggleBrowserMic() {
+            if (isVoiceListening) {
+                stopBrowserMic();
+            } else {
+                startBrowserMic();
+            }
         }
 
         function startBrowserMic() {
             const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
             if (!SpeechRec) {
                 showToast("Browser mic works in Chrome/Edge. Use desktop mic otherwise.");
+                setVoiceBtnUI(false);
                 return;
             }
+            if (activeRecognition) {
+                try { activeRecognition.onend = null; activeRecognition.stop(); } catch (_) {}
+                activeRecognition = null;
+            }
             const rec = new SpeechRec();
+            activeRecognition = rec;
+            isVoiceListening = true;
             rec.lang = "en-IN";
             rec.interimResults = false;
-            document.getElementById("voice-modal-title").textContent = "Listening...";
-            document.getElementById("voice-mic-btn").classList.add("bg-rose-600");
+            rec.continuous = false;
+            setVoiceBtnUI(true);
+
             rec.onresult = (event) => {
-                const transcript = event.results[0][0].transcript;
-                closeVoiceModal();
+                const transcript = (event.results?.[0]?.[0]?.transcript || "").trim();
+                if (!transcript) return;
+                document.getElementById("voice-modal-sub").textContent = `Heard: "${transcript}"`;
+                const continuous = document.getElementById("voice-continuous-toggle")?.checked ?? true;
+                if (!continuous) {
+                    closeVoiceModal();
+                }
                 sendPrompt(transcript);
             };
-            rec.onerror = () => {
-                document.getElementById("voice-modal-title").textContent = "Tap Mic to Speak";
-                document.getElementById("voice-mic-btn").classList.remove("bg-rose-600");
+            rec.onerror = (e) => {
+                if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+                    isVoiceListening = false;
+                    setVoiceBtnUI(false);
+                    showToast("Microphone permission denied.");
+                }
             };
             rec.onend = () => {
-                document.getElementById("voice-modal-title").textContent = "Tap Mic to Speak";
-                document.getElementById("voice-mic-btn").classList.remove("bg-rose-600");
+                const continuous = document.getElementById("voice-continuous-toggle")?.checked ?? true;
+                if (voiceModalOpen && isVoiceListening && continuous) {
+                    setTimeout(() => {
+                        if (voiceModalOpen && isVoiceListening) startBrowserMic();
+                    }, 250);
+                } else {
+                    isVoiceListening = false;
+                    setVoiceBtnUI(false);
+                }
             };
-            rec.start();
+            try {
+                rec.start();
+            } catch (_) {
+                isVoiceListening = false;
+                setVoiceBtnUI(false);
+            }
         }
 
         function copyText(btn) {
@@ -759,12 +838,161 @@
                 b.className = "hidden md:inline-flex text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
             };
             ws.onmessage = (event) => {
-                try { applyState(JSON.parse(event.data)); } catch (_) {}
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.type === "confirm_request") {
+                        showConfirmModal(data);
+                        return;
+                    }
+                    applyState(data);
+                } catch (_) {}
             };
         } catch (_) {}
+
+        async function openDashboardModal() {
+            const modal = document.getElementById("dashboard-modal");
+            modal.classList.remove("hidden");
+            await refreshDashboardData();
+        }
+
+        function closeDashboardModal() {
+            document.getElementById("dashboard-modal").classList.add("hidden");
+        }
+
+        async function refreshDashboardData() {
+            try {
+                const [memRes, metRes] = await Promise.all([
+                    fetch(`${apiBase}/api/memory`),
+                    fetch(`${apiBase}/api/metrics`),
+                ]);
+                const mem = await memRes.json();
+                const met = await metRes.json();
+
+                document.getElementById("dash-metrics").innerHTML = `
+                    <div class="p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
+                        <div class="text-[10px] text-zinc-400">Requests</div>
+                        <div class="text-sm font-semibold text-white">${met.total_requests ?? 0}</div>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
+                        <div class="text-[10px] text-zinc-400">Avg Latency</div>
+                        <div class="text-sm font-semibold text-white">${Math.round(met.avg_latency_ms ?? 0)} ms</div>
+                    </div>
+                    <div class="p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
+                        <div class="text-[10px] text-zinc-400">Cache Hits</div>
+                        <div class="text-sm font-semibold text-emerald-300">${met.cache_hits ?? 0}</div>
+                    </div>`;
+
+                document.getElementById("dash-workflows").innerHTML = (mem.workflows || []).map(w => `
+                    <button onclick="closeDashboardModal(); sendText('run workflow ${escapeAttr(w)}')" class="px-2.5 py-1.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/30 border border-violet-500/30 text-xs text-violet-200 transition">
+                        ${escapeHtml(w)}
+                    </button>`).join("") || `<span class="text-xs text-zinc-500">No workflows</span>`;
+
+                const factsEntries = Object.entries(mem.facts || {});
+                document.getElementById("dash-facts").innerHTML = factsEntries.map(([k, v]) => `
+                    <div class="flex items-center justify-between gap-2 p-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-xs">
+                        <div><span class="text-violet-300 font-medium">${escapeHtml(k)}:</span> <span class="text-zinc-200">${escapeHtml(v)}</span></div>
+                        <button onclick="deleteFactItem('${escapeAttr(k)}')" class="text-rose-400 hover:text-rose-300 text-[11px] px-1.5 py-0.5 rounded bg-rose-500/10">Delete</button>
+                    </div>`).join("") || `<div class="text-xs text-zinc-500">Koi saved fact nahi hai.</div>`;
+
+                document.getElementById("dash-notes").innerHTML = (mem.notes || []).map(n => `
+                    <div class="p-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-xs text-zinc-300">${escapeHtml(n)}</div>`
+                ).join("") || `<div class="text-xs text-zinc-500">Koi note nahi hai.</div>`;
+
+                document.getElementById("dash-reminders").innerHTML = (mem.reminders || []).map(r => `
+                    <div class="p-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-xs text-zinc-300">${escapeHtml(r.text)} ${r.time ? `<span class="text-violet-300">(${escapeHtml(r.time)})</span>` : ""}</div>`
+                ).join("") || `<div class="text-xs text-zinc-500">Koi reminder nahi hai.</div>`;
+            } catch (e) {
+                showToast("Dashboard load failed");
+            }
+        }
+
+        async function saveFactFromUI() {
+            const k = document.getElementById("fact-key-input").value.trim();
+            const v = document.getElementById("fact-val-input").value.trim();
+            if (!k || !v) return;
+            await fetch(`${apiBase}/api/memory/fact`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ key: k, value: v }),
+            });
+            document.getElementById("fact-key-input").value = "";
+            document.getElementById("fact-val-input").value = "";
+            await refreshDashboardData();
+        }
+
+        async function deleteFactItem(key) {
+            await fetch(`${apiBase}/api/memory/fact/${encodeURIComponent(key)}`, { method: "DELETE" });
+            await refreshDashboardData();
+        }
+
+        function showConfirmModal(data) {
+            document.getElementById("confirm-action-name").textContent = (data.action || "Action").replace(/_/g, " ");
+            document.getElementById("confirm-action-prompt").textContent = data.prompt || "Kya aap is action ko approve karna chahte hain?";
+            document.getElementById("confirm-modal").classList.remove("hidden");
+        }
+
+        async function respondConfirm(approved) {
+            document.getElementById("confirm-modal").classList.add("hidden");
+            try {
+                await fetch(`${apiBase}/api/confirm`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ approved }),
+                });
+            } catch (_) {}
+        }
 
         fetchStatus();
         setInterval(fetchStatus, 3000);
     </script>
+
+    <!-- Memory & Dashboard Modal -->
+    <div id="dashboard-modal" class="fixed inset-0 z-50 hidden bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="glass-panel w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-2xl border border-white/15 p-5 space-y-4">
+            <div class="flex items-center justify-between">
+                <h2 class="text-base font-semibold text-white">Nova Memory & Observability</h2>
+                <button onclick="closeDashboardModal()" class="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs text-zinc-200">Close</button>
+            </div>
+            <div id="dash-metrics" class="grid grid-cols-3 gap-2.5"></div>
+            <div>
+                <div class="text-xs font-medium text-zinc-400 mb-2">Quick Workflows</div>
+                <div id="dash-workflows" class="flex flex-wrap gap-2"></div>
+            </div>
+            <div>
+                <div class="text-xs font-medium text-zinc-400 mb-2">Saved Facts</div>
+                <div class="flex gap-2 mb-2">
+                    <input id="fact-key-input" placeholder="Key (e.g. city)" class="flex-1 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white outline-none">
+                    <input id="fact-val-input" placeholder="Value (e.g. Delhi)" class="flex-1 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white outline-none">
+                    <button onclick="saveFactFromUI()" class="px-3 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-xs text-white">Save</button>
+                </div>
+                <div id="dash-facts" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                    <div class="text-xs font-medium text-zinc-400 mb-1.5">Recent Notes</div>
+                    <div id="dash-notes" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
+                </div>
+                <div>
+                    <div class="text-xs font-medium text-zinc-400 mb-1.5">Reminders</div>
+                    <div id="dash-reminders" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Action Confirmation Modal -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 hidden bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="glass-panel w-full max-w-md rounded-2xl border border-amber-400/30 p-5 space-y-4">
+            <div class="flex items-center gap-2 text-amber-300 font-semibold text-sm">
+                <span>Action Confirmation Required</span>
+                <span id="confirm-action-name" class="px-2 py-0.5 rounded bg-amber-500/15 text-[11px] uppercase"></span>
+            </div>
+            <p id="confirm-action-prompt" class="text-sm text-zinc-200 leading-relaxed"></p>
+            <div class="flex justify-end gap-2">
+                <button onclick="respondConfirm(false)" class="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs text-zinc-200">Cancel</button>
+                <button onclick="respondConfirm(true)" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-medium text-white">Approve</button>
+            </div>
+        </div>
+    </div>
 </body>
 </html>
