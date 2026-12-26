@@ -42,7 +42,7 @@ def get_brain() -> NovaBrain:
 async def synthesize_base64(text: str) -> str:
     """Generate MP3 audio in memory with edge-tts and return base64."""
     try:
-        communicate = edge_tts.Communicate(text, VOICE)
+        communicate = edge_tts.Communicate(text, VOICE, rate="+12%")
         chunks = []
         async for chunk in communicate.stream():
             if chunk["type"] == "audio":

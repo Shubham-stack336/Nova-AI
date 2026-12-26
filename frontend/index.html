@@ -478,8 +478,32 @@
             fetchStatus();
         }
 
-        function speakInBrowser(text) {
-            if (!isLocal && "speechSynthesis" in window && text) {
+        let currentAudio = null;
+
+        function speakInBrowser(text, audioBase64 = "") {
+            if (isLocal || !text) return;
+            if (currentAudio) {
+                try { currentAudio.pause(); currentAudio.currentTime = 0; } catch (_) {}
+                currentAudio = null;
+            }
+            if ("speechSynthesis" in window) {
+                window.speechSynthesis.cancel();
+            }
+            if (audioBase64) {
+                try {
+                    const audio = new Audio(`data:audio/mp3;base64,${audioBase64}`);
+                    currentAudio = audio;
+                    audio.play().catch(() => {
+                        if ("speechSynthesis" in window) {
+                            const utter = new SpeechSynthesisUtterance(text);
+                            utter.lang = "en-IN";
+                            window.speechSynthesis.speak(utter);
+                        }
+                    });
+                    return;
+                } catch (_) {}
+            }
+            if ("speechSynthesis" in window) {
                 const utter = new SpeechSynthesisUtterance(text);
                 utter.lang = "en-IN";
                 window.speechSynthesis.speak(utter);
@@ -670,7 +694,7 @@
                 } else {
                     const data = await res.json();
                     if (data && data.reply) {
-                        speakInBrowser(data.reply);
+                        speakInBrowser(data.reply, data.audio_base64 || "");
                     }
                 }
             } catch (err) {
