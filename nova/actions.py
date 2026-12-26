@@ -20,12 +20,14 @@ try:
 except ImportError:
     Groq = None  # type: ignore[assignment]
 from nova.calendar_client import create_calendar_event, list_upcoming_events
+from nova.coding_helper import explain_code_error, open_project, run_code
 from nova.contacts import find_contacts
 from nova.gmail_client import fetch_recent_gmails, send_gmail_oauth
 from nova.knowledge import query_docs, web_search
 from nova.logger import nova_log
 from nova.memory import add_note, add_reminder, get_all_facts, list_notes, list_reminders, save_fact as db_save_fact
-from nova.workflows import list_workflows, load_workflows, organize_folder
+from nova.study import add_study_task, generate_quiz, get_study_plan, log_study_progress
+from nova.workflows import list_workflows, load_workflows, organize_folder, undo_organize
 import re
 import urllib.request
 
@@ -904,6 +906,45 @@ def run_workflow(name: str = "") -> str:
     return f"Workflow '{key}' complete: " + " | ".join(results)
 
 
+def explain_screen_error() -> str:
+    """Capture current screen and explain any visible error, traceback, or dialog."""
+    return analyze_screen(
+        "Read any error message, traceback, warning dialog, or bug visible on the screen. "
+        "Explain what caused it in 1-2 simple sentences and give the exact fix."
+    )
+
+
+def control_brightness(level: int = 70) -> str:
+    """Set screen brightness (0-100) on Windows/macOS/Linux."""
+    pct = max(5, min(100, int(level)))
+    sys_name = platform.system()
+    if sys_name == "Windows":
+        ps = f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1, {pct})"
+        res = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=5)
+        if res.returncode == 0:
+            return f"Screen brightness {pct}% set kar di hai."
+        return "Is display par software brightness control supported nahi mila."
+    if sys_name == "Linux" and shutil.which("brightnessctl"):
+        subprocess.run(["brightnessctl", "set", f"{pct}%"], capture_output=True, timeout=5)
+        return f"Screen brightness {pct}% set kar di hai."
+    return f"Brightness control abhi {sys_name} par automatic available nahi hai."
+
+
+def lock_pc() -> str:
+    """Lock the user's laptop screen safely."""
+    sys_name = platform.system()
+    if sys_name == "Windows":
+        ctypes.windll.user32.LockWorkStation()
+        return "Laptop lock kar diya hai."
+    if sys_name == "Darwin":
+        subprocess.Popen(["pmset", "displaysleepnow"])
+        return "Mac screen lock/sleep kar di hai."
+    if sys_name == "Linux" and shutil.which("loginctl"):
+        subprocess.Popen(["loginctl", "lock-session"])
+        return "Linux session lock kar diya hai."
+    return "Lock screen command is OS par supported nahi mila."
+
+
 def morning_briefing() -> str:
     """Provide a daily briefing: date/time, pending reminders, calendar events, and recent emails."""
     parts = [get_time_date(), get_reminders()]
@@ -946,6 +987,7 @@ ALLOWED_ACTIONS = {
     "run_workflow": run_workflow,
     "list_workflows": list_workflows,
     "organize_folder": organize_folder,
+    "undo_organize": undo_organize,
     "web_search": web_search,
     "query_docs": query_docs,
     "get_calendar_events": list_upcoming_events,
@@ -953,6 +995,16 @@ ALLOWED_ACTIONS = {
     "morning_briefing": morning_briefing,
     "find_file": find_file,
     "open_file": open_file,
+    "explain_screen_error": explain_screen_error,
+    "control_brightness": control_brightness,
+    "lock_pc": lock_pc,
+    "open_project": open_project,
+    "run_code": run_code,
+    "explain_code_error": explain_code_error,
+    "add_study_task": add_study_task,
+    "get_study_plan": get_study_plan,
+    "generate_quiz": generate_quiz,
+    "log_study_progress": log_study_progress,
 }
 
 

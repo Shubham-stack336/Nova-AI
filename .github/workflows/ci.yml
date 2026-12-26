@@ -23,7 +23,7 @@ jobs:
           pip install fastapi uvicorn websockets groq python-dotenv pillow python-multipart pypdf edge-tts httpx
 
       - name: Syntax check
-        run: python -m py_compile server.py cloud_server.py companion_agent.py nova/memory.py nova/brain.py nova/actions.py nova/auth.py nova/plugins.py nova/knowledge.py nova/voice.py nova/guardrails.py nova/observability.py nova/evals.py nova/mcp_server.py
+        run: python -m py_compile server.py cloud_server.py companion_agent.py nova/memory.py nova/brain.py nova/actions.py nova/auth.py nova/plugins.py nova/knowledge.py nova/permissions.py nova/coding_helper.py nova/study.py nova/workflows.py nova/voice.py nova/guardrails.py nova/observability.py nova/evals.py nova/mcp_server.py
 
       - name: Run Retrieval & Guardrail Evals
         run: python -m nova.evals

@@ -76,6 +76,17 @@ def _register_builtin_tools() -> None:
         ("morning_briefing", "Get daily briefing with time, reminders, calendar, and emails.", _obj({}), False),
         ("find_file", "Find files across Desktop, Documents, Downloads, and workspace.", _obj({"query": {"type": "string"}, "folder": {"type": "string"}}, ["query"]), False),
         ("open_file", "Open a file by name or path.", _obj({"name": {"type": "string"}}, ["name"]), False),
+        ("explain_screen_error", "Capture the screen and explain any visible error with a fix.", _obj({}), False),
+        ("control_brightness", "Set screen brightness percentage (5-100).", _obj({"level": {"type": "integer"}}, ["level"]), False),
+        ("lock_pc", "Lock the laptop screen.", _obj({}), False),
+        ("open_project", "Open a coding project folder in VS Code.", _obj({"path_or_name": {"type": "string"}}), False),
+        ("run_code", "Run a Python or JS file and return output/errors.", _obj({"filename": {"type": "string"}}, ["filename"]), False),
+        ("explain_code_error", "Explain a code error or traceback and suggest a fix.", _obj({"error_text": {"type": "string"}}, ["error_text"]), False),
+        ("undo_organize", "Undo the last organize_folder file moves.", _obj({}), False),
+        ("add_study_task", "Add a study timetable item or DSA reminder.", _obj({"title": {"type": "string"}, "schedule": {"type": "string"}, "kind": {"type": "string"}}, ["title"]), False),
+        ("get_study_plan", "Show study timetable, DSA tasks, and progress.", _obj({}), False),
+        ("generate_quiz", "Generate a DSA/coding practice quiz question.", _obj({"topic": {"type": "string"}}), False),
+        ("log_study_progress", "Mark a study topic or DSA task as completed.", _obj({"title_or_topic": {"type": "string"}}, ["title_or_topic"]), False),
     ]
     for name, desc, params, risky in specs:
         if name in ALLOWED_ACTIONS:

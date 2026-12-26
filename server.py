@@ -34,6 +34,7 @@ from nova.memory import (
     save_message,
 )
 from nova.observability import get_metrics_summary
+from nova.permissions import get_permissions, is_action_allowed, set_permissions
 from nova.knowledge import extract_uploaded_text
 from nova.telegram_bridge import start_telegram_bridge
 from nova.voice import listen, speak, speak_async, stop_speaking
@@ -307,6 +308,13 @@ def handle_command(command: str, async_speech: bool = False) -> str:
             results.append(reply)
             continue
 
+        allowed, perm_reason = is_action_allowed(action, "default")
+        if not allowed:
+            set_status("speaking")
+            say(perm_reason)
+            results.append(perm_reason)
+            continue
+
         if action in RISKY_ACTIONS:
             if async_speech and action in ("send_email", "send_whatsapp"):
                 if action == "send_email":
@@ -492,6 +500,10 @@ class WorkflowCreateRequest(BaseModel):
     steps: list[dict] = []
 
 
+class PermissionsRequest(BaseModel):
+    permissions: dict[str, bool]
+
+
 @app.get("/")
 def serve_ui():
     return FileResponse("frontend/index.html")
@@ -500,6 +512,17 @@ def serve_ui():
 @app.get("/api/status")
 def get_status():
     return _build_status_payload()
+
+
+@app.get("/api/permissions")
+def local_get_permissions():
+    return {"permissions": get_permissions("default")}
+
+
+@app.post("/api/permissions")
+def local_set_permissions(req: PermissionsRequest, x_nova_token: str | None = Header(default=None)):
+    _verify_token(x_nova_token)
+    return {"permissions": set_permissions(req.permissions, "default")}
 
 
 @app.get("/api/metrics")

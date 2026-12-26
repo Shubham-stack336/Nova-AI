@@ -116,7 +116,15 @@ def query_docs(query: str = "", folder: str = "workspace") -> str:
     ranked = hybrid_rank_documents(q, all_chunks, top_k=3)
     if not ranked:
         return f"Documents mein '{q}' se related koi match nahi mila."
-    return "Relevant document excerpts:\n" + "\n".join(doc for doc, _ in ranked)
+    excerpts = [doc for doc, _ in ranked]
+    sources = []
+    for doc in excerpts:
+        if doc.startswith("[") and "]" in doc:
+            src = doc[1 : doc.index("]")]
+            if src not in sources:
+                sources.append(src)
+    src_line = f"Sources: {', '.join(sources)}" if sources else ""
+    return "Relevant document excerpts:\n" + "\n".join(excerpts) + (f"\n{src_line}" if src_line else "")
 
 
 def extract_uploaded_text(filename: str, raw_bytes: bytes, max_chars: int = 8000) -> str:

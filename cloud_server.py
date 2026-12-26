@@ -36,6 +36,8 @@ from nova.memory import (
     save_fact,
 )
 from nova.observability import get_metrics_summary
+from nova.permissions import get_permissions, is_action_allowed, set_permissions
+from nova.study import add_study_task, generate_quiz, get_study_plan, log_study_progress
 from nova.workflows import load_workflows, save_workflow
 
 VOICE = "en-IN-NeerjaExpressiveNeural"
@@ -174,6 +176,23 @@ async def run_cloud_action(user_id: str, action: str, params: dict, reply: str) 
     if action == "web_search":
         return web_search(str(params.get("query", "")))
 
+    if action == "add_study_task":
+        return add_study_task(
+            str(params.get("title", "")),
+            str(params.get("schedule", "")),
+            str(params.get("kind", "dsa")),
+            user_id=user_id,
+        )
+
+    if action == "get_study_plan":
+        return get_study_plan(user_id=user_id)
+
+    if action == "generate_quiz":
+        return generate_quiz(str(params.get("topic", "")))
+
+    if action == "log_study_progress":
+        return log_study_progress(str(params.get("title_or_topic", "")), user_id=user_id)
+
     return await dispatch_to_companion(user_id, action, params)
 
 
@@ -206,6 +225,10 @@ class WorkflowCreateRequest(BaseModel):
     name: str
     apps: str = ""
     steps: list[dict] = []
+
+
+class PermissionsRequest(BaseModel):
+    permissions: dict[str, bool]
 
 
 @app.get("/")
@@ -332,6 +355,18 @@ def api_delete_fact(key: str, authorization: str | None = Header(default=None)):
     return {"ok": True, "facts": get_all_facts(user_id=uid)}
 
 
+@app.get("/api/permissions")
+def api_get_permissions(authorization: str | None = Header(default=None)):
+    user = _require_user(authorization)
+    return {"permissions": get_permissions(user["user_id"])}
+
+
+@app.post("/api/permissions")
+def api_set_permissions(req: PermissionsRequest, authorization: str | None = Header(default=None)):
+    user = _require_user(authorization)
+    return {"permissions": set_permissions(req.permissions, user["user_id"])}
+
+
 @app.get("/api/action-log")
 def get_action_log(authorization: str | None = Header(default=None)):
     user = _require_user(authorization)
@@ -368,6 +403,11 @@ async def send_command(req: CommandRequest, authorization: str | None = Header(d
     for item in actions:
         act = item.get("action", "chat")
         params = item.get("params") or {}
+        allowed, reason = is_action_allowed(act, uid)
+        if not allowed:
+            _log_user_action(uid, act, "blocked_by_permission", reason)
+            results.append(reason)
+            continue
         if act in CLOUD_RISKY_ACTIONS or "buy" in act.lower():
             cid = uuid.uuid4().hex[:12]
             pending_confirmations[cid] = {"user_id": uid, "action": act, "params": params}

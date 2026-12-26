@@ -1028,14 +1028,16 @@
 
         async function refreshDashboardData() {
             try {
-                const [memRes, metRes, logRes] = await Promise.all([
+                const [memRes, metRes, logRes, permRes] = await Promise.all([
                     fetch(`${apiBase}/api/memory`, { headers: authHeaders() }),
                     fetch(`${apiBase}/api/metrics`, { headers: authHeaders() }).catch(() => null),
                     !isLocal ? fetch(`${apiBase}/api/action-log`, { headers: authHeaders() }).catch(() => null) : Promise.resolve(null),
+                    fetch(`${apiBase}/api/permissions`, { headers: authHeaders() }).catch(() => null),
                 ]);
                 const mem = memRes.ok ? await memRes.json() : { facts: {}, notes: [], reminders: [], workflows: [] };
                 const met = (metRes && metRes.ok) ? await metRes.json() : { total_requests: 0, avg_latency_ms: 0, cache_hits: 0 };
                 const logData = (logRes && logRes.ok) ? await logRes.json() : { logs: [] };
+                const permData = (permRes && permRes.ok) ? await permRes.json() : { permissions: {} };
 
                 document.getElementById("dash-metrics").innerHTML = `
                     <div class="p-2.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
@@ -1071,6 +1073,17 @@
                     <div class="p-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-xs text-zinc-300">${escapeHtml(r.text)} ${r.time ? `<span class="text-violet-300">(${escapeHtml(r.time)})</span>` : ""}</div>`
                 ).join("") || `<div class="text-xs text-zinc-500">Koi reminder nahi hai.</div>`;
 
+                const permBox = document.getElementById("dash-permissions");
+                if (permBox) {
+                    const perms = permData.permissions || {};
+                    permBox.innerHTML = Object.entries(perms).map(([cap, enabled]) => `
+                        <label class="flex items-center justify-between p-2 rounded-lg bg-white/[0.03] border border-white/[0.06] text-xs cursor-pointer">
+                            <span class="text-zinc-200">${escapeHtml(cap.replace(/_/g, " "))}</span>
+                            <input type="checkbox" ${enabled ? "checked" : ""} onchange="togglePermission('${escapeAttr(cap)}', this.checked)" class="accent-violet-500 w-3.5 h-3.5">
+                        </label>`
+                    ).join("");
+                }
+
                 const logBox = document.getElementById("dash-action-log");
                 if (logBox) {
                     logBox.innerHTML = (logData.logs || []).slice(0, 15).map(l => `
@@ -1105,6 +1118,19 @@
                 headers: authHeaders(),
             });
             await refreshDashboardData();
+        }
+
+        async function togglePermission(cap, enabled) {
+            try {
+                await fetch(`${apiBase}/api/permissions`, {
+                    method: "POST",
+                    headers: authHeaders({ "Content-Type": "application/json" }),
+                    body: JSON.stringify({ permissions: { [cap]: enabled } }),
+                });
+                showToast(`${cap.replace(/_/g, " ")}: ${enabled ? "Enabled" : "Disabled"}`);
+            } catch (_) {
+                showToast("Could not update permission");
+            }
         }
 
         async function saveWorkflowFromUI() {
@@ -1271,6 +1297,10 @@
                     <div class="text-xs font-medium text-zinc-400 mb-1.5">Reminders</div>
                     <div id="dash-reminders" class="space-y-1.5 max-h-36 overflow-y-auto"></div>
                 </div>
+            </div>
+            <div>
+                <div class="text-xs font-medium text-zinc-400 mb-1.5">Permissions Panel</div>
+                <div id="dash-permissions" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
             </div>
             <div>
                 <div class="text-xs font-medium text-zinc-400 mb-1.5">Action Log</div>
