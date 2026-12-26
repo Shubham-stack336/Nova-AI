@@ -62,6 +62,18 @@ def test_cloud_server_auth_and_memory():
     assert r_fact.status_code == 200
     assert r_fact.json()["facts"]["lang"] == "Hinglish"
 
+    r_wf = client.post("/api/workflows", json={"name": "test_routine", "apps": "vscode, chrome"}, headers=headers)
+    assert r_wf.status_code == 200
+    assert "test_routine" in r_wf.json()["workflows"]
+
+    r_doc = client.post(
+        "/api/docs/summarize",
+        headers=headers,
+        files={"file": ("sample.txt", b"Nova AI supports multi-user cloud and local companion mode.", "text/plain")},
+        data={"question": "What does Nova AI support?"},
+    )
+    assert r_doc.status_code == 200 and bool(r_doc.json().get("reply"))
+
 
 def test_brain_no_arabic_model_and_offline_fallback():
     b = NovaBrain(user_id="test_brain")

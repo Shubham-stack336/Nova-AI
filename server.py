@@ -12,7 +12,7 @@ if sys.stderr is None:
 import threading
 import time
 import webbrowser
-from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Header, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
@@ -34,9 +34,10 @@ from nova.memory import (
     save_message,
 )
 from nova.observability import get_metrics_summary
+from nova.knowledge import extract_uploaded_text
 from nova.telegram_bridge import start_telegram_bridge
 from nova.voice import listen, speak, speak_async, stop_speaking
-from nova.workflows import load_workflows
+from nova.workflows import load_workflows, save_workflow
 
 WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova", "hi nova", "nova start", "start nova", "wake up nova", "start")
 SLEEP_WORDS = ("nova stop", "stop listening", "nova sleep", "go to sleep", "so jao", "nova exit", "exit nova", "no exit", "nova band", "band ho ja", "quit nova", "exit")
@@ -418,6 +419,33 @@ def reminder_loop() -> None:
         time.sleep(10)
 
 
+def hotkey_loop() -> None:
+    """Register Ctrl+Space global hotkey on Windows to wake Nova immediately."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        MOD_CONTROL = 0x0002
+        VK_SPACE = 0x20
+        WM_HOTKEY = 0x0312
+        HOTKEY_ID = 1
+        if not user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL, VK_SPACE):
+            return
+        msg = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) != 0:
+            if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+                state["is_awake"] = True
+                set_status("listening")
+                speak_async("Yes, I am listening.")
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+    except Exception as e:
+        nova_log.warning(f"Global hotkey listener unavailable: {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global brain, brain_error, main_loop
@@ -430,6 +458,7 @@ async def lifespan(app: FastAPI):
         print(brain_error)
     if not IS_CLOUD:
         threading.Thread(target=voice_loop, daemon=True).start()
+        threading.Thread(target=hotkey_loop, daemon=True).start()
     threading.Thread(target=reminder_loop, daemon=True).start()
     start_telegram_bridge(handle_command)
     yield
@@ -455,6 +484,12 @@ class FactRequest(BaseModel):
 
 class ConfirmRequest(BaseModel):
     approved: bool
+
+
+class WorkflowCreateRequest(BaseModel):
+    name: str
+    apps: str = ""
+    steps: list[dict] = []
 
 
 @app.get("/")
@@ -492,6 +527,19 @@ def upsert_fact(req: FactRequest, x_nova_token: str | None = Header(default=None
     return {"ok": True, "facts": get_all_facts()}
 
 
+@app.post("/api/workflows")
+def create_workflow_endpoint(req: WorkflowCreateRequest, x_nova_token: str | None = Header(default=None)):
+    _verify_token(x_nova_token)
+    steps = list(req.steps)
+    if not steps and req.apps.strip():
+        for raw in req.apps.split(","):
+            item = raw.strip()
+            if item:
+                steps.append({"action": "open_app", "params": {"app": item.lower()}})
+    msg = save_workflow(req.name, steps)
+    return {"ok": True, "message": msg, "workflows": sorted(load_workflows().keys())}
+
+
 @app.delete("/api/memory/fact/{key}")
 def remove_fact(key: str, x_nova_token: str | None = Header(default=None)):
     _verify_token(x_nova_token)
@@ -505,6 +553,27 @@ def submit_ui_confirmation(req: ConfirmRequest, x_nova_token: str | None = Heade
     _ui_confirm_result["approved"] = bool(req.approved)
     _ui_confirm_event.set()
     return {"ok": True, "approved": _ui_confirm_result["approved"]}
+
+
+@app.post("/api/docs/summarize")
+async def local_summarize_doc(
+    file: UploadFile = File(...),
+    question: str = Form(default="Summarize this document in 3-5 clear bullet points."),
+    x_nova_token: str | None = Header(default=None),
+):
+    _verify_token(x_nova_token)
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty file.")
+    try:
+        content = extract_uploaded_text(file.filename or "doc.txt", raw)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not content:
+        raise HTTPException(status_code=400, detail="Could not extract readable text from file.")
+    prompt = f"Document ({file.filename}):\n{content[:4500]}\n\nTask: {question}"
+    reply = await asyncio.to_thread(handle_command, prompt, True)
+    return {"reply": reply, "filename": file.filename}
 
 
 @app.post("/api/command")

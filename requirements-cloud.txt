@@ -6,3 +6,5 @@ python-dotenv
 edge-tts
 pydantic
 psycopg2-binary
+python-multipart
+pypdf

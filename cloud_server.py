@@ -5,7 +5,7 @@ from datetime import datetime
 import os
 import uuid
 import edge_tts
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import uvicorn
@@ -21,19 +21,22 @@ from nova.auth import (
     verify_session_token,
 )
 from nova.brain import NovaBrain
-from nova.knowledge import web_search
+from nova.knowledge import extract_uploaded_text, web_search
 from nova.memory import (
     add_note,
     add_reminder,
     delete_fact,
     get_all_facts,
+    get_due_reminders,
     get_recent_messages,
     init_db,
     list_notes,
     list_reminders,
+    mark_reminder_triggered,
     save_fact,
 )
 from nova.observability import get_metrics_summary
+from nova.workflows import load_workflows, save_workflow
 
 VOICE = "en-IN-NeerjaExpressiveNeural"
 
@@ -199,6 +202,12 @@ class CloudConfirmRequest(BaseModel):
     approved: bool = False
 
 
+class WorkflowCreateRequest(BaseModel):
+    name: str
+    apps: str = ""
+    steps: list[dict] = []
+
+
 @app.get("/")
 def health():
     return {"status": "ok", "service": "Nova AI Cloud API"}
@@ -259,6 +268,9 @@ def get_status(authorization: str | None = Header(default=None)):
     user = _require_user(authorization)
     uid = user["user_id"]
     last_err = getattr(brains_by_user.get(uid), "last_error", "")
+    due_items = get_due_reminders(user_id=uid)
+    for item in due_items:
+        mark_reminder_triggered(int(item["id"]))
     return {
         "status": "cloud",
         "is_awake": True,
@@ -266,6 +278,7 @@ def get_status(authorization: str | None = Header(default=None)):
         "username": user["username"],
         "companion_online": uid in companion_sockets,
         "last_error": last_err,
+        "due_reminders": [item["text"] for item in due_items],
         "messages": get_recent_messages(limit=20, user_id=uid),
         "notes": list_notes(limit=10, user_id=uid),
         "reminders": [{"text": t, "time": tm} for t, tm in list_reminders(limit=10, user_id=uid)],
@@ -286,8 +299,21 @@ def get_memory(authorization: str | None = Header(default=None)):
         "facts": get_all_facts(user_id=uid),
         "notes": list_notes(limit=20, user_id=uid),
         "reminders": [{"text": t, "time": tm} for t, tm in list_reminders(limit=20, user_id=uid)],
-        "workflows": ["work_mode", "study_mode", "relax_mode", "morning_routine"],
+        "workflows": sorted(load_workflows().keys()),
     }
+
+
+@app.post("/api/workflows")
+def api_create_workflow(req: WorkflowCreateRequest, authorization: str | None = Header(default=None)):
+    _require_user(authorization)
+    steps = list(req.steps)
+    if not steps and req.apps.strip():
+        for raw in req.apps.split(","):
+            item = raw.strip()
+            if item:
+                steps.append({"action": "open_app", "params": {"app": item.lower()}})
+    msg = save_workflow(req.name, steps)
+    return {"ok": True, "message": msg, "workflows": sorted(load_workflows().keys())}
 
 
 @app.post("/api/memory/fact")
@@ -363,6 +389,32 @@ async def send_command(req: CommandRequest, authorization: str | None = Header(d
     reply = " ".join(results).strip() or decision["reply"]
     audio_b64 = await synthesize_base64(reply)
     return {"reply": reply, "audio_base64": audio_b64}
+
+
+@app.post("/api/docs/summarize")
+async def summarize_uploaded_doc(
+    file: UploadFile = File(...),
+    question: str = Form(default="Summarize this document in 3-5 clear bullet points."),
+    authorization: str | None = Header(default=None),
+):
+    user = _require_user(authorization)
+    uid = user["user_id"]
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty file.")
+    try:
+        content = extract_uploaded_text(file.filename or "doc.txt", raw)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not content:
+        raise HTTPException(status_code=400, detail="Could not extract readable text from file.")
+
+    prompt = f"Document ({file.filename}):\n{content[:4500]}\n\nTask: {question}"
+    decision = get_brain(uid).think(prompt)
+    reply = decision.get("reply") or "Summary ready."
+    _log_user_action(uid, "summarize_doc", "ok", f"{file.filename}: {reply[:120]}")
+    audio_b64 = await synthesize_base64(reply)
+    return {"reply": reply, "audio_base64": audio_b64, "filename": file.filename}
 
 
 @app.websocket("/ws/companion")

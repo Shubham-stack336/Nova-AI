@@ -1,5 +1,6 @@
 """Live web search and local document Q&A (RAG) for Nova."""
 import html
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -116,3 +117,19 @@ def query_docs(query: str = "", folder: str = "workspace") -> str:
     if not ranked:
         return f"Documents mein '{q}' se related koi match nahi mila."
     return "Relevant document excerpts:\n" + "\n".join(doc for doc, _ in ranked)
+
+
+def extract_uploaded_text(filename: str, raw_bytes: bytes, max_chars: int = 8000) -> str:
+    """Extract clean text from an uploaded PDF or text/code file."""
+    ext = Path(filename or "doc.txt").suffix.lower()
+    if ext == ".pdf":
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(BytesIO(raw_bytes))
+            text = "\n".join(page.extract_text() or "" for page in reader.pages)
+        except Exception as e:
+            raise ValueError(f"PDF read error: {e}") from e
+    else:
+        text = raw_bytes.decode("utf-8", errors="ignore")
+    cleaned = re.sub(r"\s+", " ", text).strip()
+    return cleaned[:max_chars]

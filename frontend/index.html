@@ -415,6 +415,10 @@
                         </div>
 
                         <div class="flex items-center gap-1.5">
+                            <input id="doc-upload-input" type="file" accept=".pdf,.txt,.md,.py,.js,.json,.csv,.log" class="hidden" onchange="uploadAndSummarizeDoc(this)" />
+                            <button onclick="document.getElementById('doc-upload-input').click()" class="w-8 h-8 rounded-lg hover:bg-white/[0.08] flex items-center justify-center text-zinc-300 hover:text-sky-300 transition" title="Upload PDF / Document to Summarize">
+                                <i data-lucide="paperclip" class="w-4 h-4"></i>
+                            </button>
                             <button onclick="openVoiceModal()" class="w-8 h-8 rounded-lg hover:bg-white/[0.08] flex items-center justify-center text-zinc-300 hover:text-violet-300 transition" title="Voice mode">
                                 <i data-lucide="mic" class="w-4 h-4"></i>
                             </button>
@@ -569,6 +573,49 @@
         let sending = false;
         let toastTimer;
 
+        async function uploadAndSummarizeDoc(input) {
+            const file = input?.files?.[0];
+            if (!file) return;
+            if (!isLocal && !authToken) {
+                openAuthModal();
+                input.value = "";
+                return;
+            }
+            document.getElementById("hero-state").classList.add("hidden");
+            const chat = document.getElementById("chat-container");
+            chat.classList.remove("hidden");
+            chat.insertAdjacentHTML("beforeend", `
+                <div class="flex justify-end">
+                    <div class="max-w-[82%] bg-violet-600/20 border border-violet-500/25 text-zinc-100 px-4 py-2.5 rounded-2xl rounded-tr-sm text-sm">
+                        Summarize document: ${escapeHtml(file.name)}
+                    </div>
+                </div>`);
+            document.getElementById("typing-indicator").classList.remove("hidden");
+            scrollToBottom();
+
+            const form = new FormData();
+            form.append("file", file);
+            try {
+                const res = await fetch(`${apiBase}/api/docs/summarize`, {
+                    method: "POST",
+                    headers: authHeaders(),
+                    body: form,
+                });
+                const data = await res.json();
+                if (!res.ok) {
+                    showToast(data.detail || "Upload failed");
+                } else if (data.reply) {
+                    speakInBrowser(data.reply, data.audio_base64 || "");
+                }
+            } catch (_) {
+                showToast("Document upload failed.");
+            } finally {
+                input.value = "";
+                document.getElementById("typing-indicator").classList.add("hidden");
+                await fetchStatus();
+            }
+        }
+
         function autoResize(el) {
             el.style.height = "auto";
             el.style.height = Math.min(el.scrollHeight, 144) + "px";
@@ -658,8 +705,24 @@
             }
 
             if (data.type === "reminder_due" && data.reminder) {
-                document.getElementById("reminder-banner-text").textContent = "Reminder: " + data.reminder;
-                document.getElementById("reminder-banner").classList.remove("hidden");
+                triggerReminderAlert(data.reminder);
+            }
+            if (Array.isArray(data.due_reminders) && data.due_reminders.length > 0) {
+                data.due_reminders.forEach((r) => triggerReminderAlert(r));
+            }
+        }
+
+        function triggerReminderAlert(text) {
+            document.getElementById("reminder-banner-text").textContent = "Reminder: " + text;
+            document.getElementById("reminder-banner").classList.remove("hidden");
+            if ("Notification" in window) {
+                if (Notification.permission === "granted") {
+                    new Notification("Nova AI Reminder", { body: text });
+                } else if (Notification.permission !== "denied") {
+                    Notification.requestPermission().then((p) => {
+                        if (p === "granted") new Notification("Nova AI Reminder", { body: text });
+                    });
+                }
             }
         }
 
@@ -1044,6 +1107,25 @@
             await refreshDashboardData();
         }
 
+        async function saveWorkflowFromUI() {
+            const name = document.getElementById("wf-name-input").value.trim();
+            const apps = document.getElementById("wf-apps-input").value.trim();
+            if (!name || !apps) return;
+            const res = await fetch(`${apiBase}/api/workflows`, {
+                method: "POST",
+                headers: authHeaders({ "Content-Type": "application/json" }),
+                body: JSON.stringify({ name, apps }),
+            });
+            if (res.ok) {
+                document.getElementById("wf-name-input").value = "";
+                document.getElementById("wf-apps-input").value = "";
+                showToast("Routine saved!");
+                await refreshDashboardData();
+            } else {
+                showToast("Could not save routine");
+            }
+        }
+
         function openAuthModal() {
             if (!isLocal && authToken) {
                 authToken = "";
@@ -1164,7 +1246,12 @@
             <div id="dash-metrics" class="grid grid-cols-3 gap-2.5"></div>
             <div>
                 <div class="text-xs font-medium text-zinc-400 mb-2">Quick Workflows</div>
-                <div id="dash-workflows" class="flex flex-wrap gap-2"></div>
+                <div id="dash-workflows" class="flex flex-wrap gap-2 mb-2.5"></div>
+                <div class="flex gap-2">
+                    <input id="wf-name-input" placeholder="Routine name (e.g. coding_mode)" class="flex-1 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white outline-none">
+                    <input id="wf-apps-input" placeholder="Apps (e.g. vscode, chrome)" class="flex-1 px-2.5 py-1.5 rounded-lg bg-white/5 border border-white/10 text-xs text-white outline-none">
+                    <button onclick="saveWorkflowFromUI()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs text-white">Add Routine</button>
+                </div>
             </div>
             <div>
                 <div class="text-xs font-medium text-zinc-400 mb-2">Saved Facts</div>
