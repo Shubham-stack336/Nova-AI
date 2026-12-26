@@ -34,9 +34,9 @@ from nova.memory import (
 from nova.observability import get_metrics_summary
 from nova.voice import listen, speak, speak_async
 
-WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova", "hi nova")
-SLEEP_WORDS = ("nova stop", "stop listening", "nova sleep", "go to sleep", "so jao")
-EXIT_WORDS = ("nova exit", "exit nova", "no exit", "nova band", "band ho ja", "quit nova", "shutdown nova")
+WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova", "hi nova", "nova start", "start nova", "wake up nova", "start")
+SLEEP_WORDS = ("nova stop", "stop listening", "nova sleep", "go to sleep", "so jao", "nova exit", "exit nova", "no exit", "nova band", "band ho ja", "quit nova", "exit")
+HARD_EXIT_WORDS = ("nova terminate permanently", "shutdown nova service")
 CONFIRM_WORDS = ("yes", "yeah", "haan", "ha", "confirm", "kar do", "sure", "ok")
 SPEAK_RESULT_ACTIONS = {
     "get_time_date",
@@ -223,7 +223,7 @@ def handle_command(command: str, async_speech: bool = False) -> str:
     if brain is None:
         return brain_error or "NovaBrain is not initialized. Check GROQ_API_KEY."
     lowered = command.lower().strip(" .!?")
-    if any(word in lowered for word in EXIT_WORDS):
+    if any(word in lowered for word in HARD_EXIT_WORDS):
         if IS_CLOUD:
             return "Cloud mode mein exit disabled hai."
         bye = "Goodbye, closing Nova."
@@ -231,6 +231,13 @@ def handle_command(command: str, async_speech: bool = False) -> str:
         (speak_async if async_speech else speak)(bye)
         _shutdown_now()
         return bye
+    if any(word in lowered for word in SLEEP_WORDS):
+        state["is_awake"] = False
+        msg = "Okay, Nova band ho gayi hai. Dubara start karne ke liye Hello Nova ya Start bolein."
+        set_status("speaking")
+        (speak_async if async_speech else speak)(msg)
+        set_status("sleeping")
+        return msg
 
     if pending_confirmation is not None:
         pending = pending_confirmation
@@ -345,14 +352,14 @@ def voice_loop() -> None:
                     continue
 
             lowered = command.lower().strip(" .!?")
-            if any(word in lowered for word in EXIT_WORDS):
+            if any(word in lowered for word in HARD_EXIT_WORDS):
                 set_status("speaking")
                 speak("Goodbye, closing Nova.")
                 os._exit(0)
             if any(word in lowered for word in SLEEP_WORDS):
                 state["is_awake"] = False
                 set_status("speaking")
-                speak("Okay, going to sleep. Say Hey Nova when you need me.")
+                speak("Okay, Nova band ho gayi hai. Dubara start karne ke liye Hello Nova ya Start bolein.")
                 continue
 
             handle_command(command)
