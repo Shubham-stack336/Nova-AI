@@ -4,6 +4,7 @@ import time
 from dotenv import load_dotenv
 from groq import Groq
 from nova.guardrails import check_prompt_injection, redact_pii, route_query
+from nova.logger import nova_log
 from nova.memory import (
     get_all_facts,
     get_recent_messages,
@@ -139,6 +140,49 @@ class NovaBrain:
             "params": data.get("params") if isinstance(data.get("params"), dict) else {},
         }]
 
+    def _parse_json_reply(self, raw: str) -> dict:
+        text = raw.strip()
+        if text.startswith("```"):
+            lines = text.splitlines()
+            if lines and lines[0].startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip().startswith("```"):
+                lines = lines[:-1]
+            text = "\n".join(lines).strip()
+        try:
+            data = json.loads(text)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            try:
+                data = json.loads(text[start : end + 1])
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        if text:
+            return {"actions": [{"action": "chat", "params": {}}], "reply": text}
+        raise ValueError("Empty model response")
+
+    def _call_model(self, model_id: str, messages: list[dict[str, str]]) -> tuple[dict, object]:
+        create_kwargs: dict = {
+            "model": model_id,
+            "messages": messages,
+            "temperature": 0.2,
+            "max_tokens": 512,
+            "response_format": {"type": "json_object"},
+        }
+        if "gpt-oss" in model_id:
+            create_kwargs["reasoning_effort"] = "low"
+
+        response = self.client.chat.completions.create(**create_kwargs)
+        raw = (response.choices[0].message.content or "").strip()
+        return self._parse_json_reply(raw), response
+
     def think(self, user_text: str) -> dict:
         t0 = time.perf_counter()
         blocked, reason = check_prompt_injection(user_text)
@@ -177,20 +221,15 @@ class NovaBrain:
 
         messages = [{"role": "system", "content": system_content}, *self.history[-10:]]
 
+        used_model = self.model
         try:
-            create_kwargs: dict = {
-                "model": self.model,
-                "messages": messages,
-                "temperature": 0.2,
-                "max_tokens": 220,
-                "response_format": {"type": "json_object"},
-            }
-            if "gpt-oss" in self.model:
-                create_kwargs["reasoning_effort"] = "low"
-
-            response = self.client.chat.completions.create(**create_kwargs)
-            raw = (response.choices[0].message.content or "").strip()
-            data = json.loads(raw)
+            try:
+                data, response = self._call_model(self.model, messages)
+            except Exception as first_err:
+                nova_log.warning(f"Primary model {self.model} failed ({first_err}), trying fallback...")
+                fallback = "llama-3.1-8b-instant" if self.model != "llama-3.1-8b-instant" else "llama-3.3-70b-versatile"
+                used_model = fallback
+                data, response = self._call_model(fallback, messages)
 
             actions = self._normalize_actions(data)
             reply = str(data.get("reply", "")).strip() or "Okay."
@@ -204,7 +243,7 @@ class NovaBrain:
                 query=redact_pii(user_text),
                 route=route,
                 latency_ms=(time.perf_counter() - t0) * 1000,
-                model=self.model,
+                model=used_model,
                 tokens_est=tokens_est,
                 retrieved_count=len(retrieved),
                 status="ok",
@@ -217,13 +256,16 @@ class NovaBrain:
                 "reply": reply,
             }
         except Exception as e:
+            nova_log.error(f"brain.think failed on {used_model}: {e}")
             print(f"(AI Error: {e})")
+            if self.history and self.history[-1].get("role") == "user":
+                self.history.pop()
             log_trace(
                 event="brain.think",
                 query=redact_pii(user_text),
                 route=route,
                 latency_ms=(time.perf_counter() - t0) * 1000,
-                model=self.model,
+                model=used_model,
                 status="error",
             )
             return {

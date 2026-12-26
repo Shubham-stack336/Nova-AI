@@ -61,6 +61,7 @@ _groq_key = os.getenv("GROQ_API_KEY")
 _groq_client = Groq(api_key=_groq_key) if _groq_key else None
 _speak_lock = threading.Lock()
 _stop_speech_event = threading.Event()
+_whisper_cooldown_until = 0.0
 
 
 def stop_speaking() -> None:
@@ -132,7 +133,8 @@ def speak_async(text: str) -> None:
 
 def _transcribe_audio(audio) -> str:
     """Transcribe English/Hinglish speech using Groq Whisper (forced English/Romanized script) with Google STT fallback."""
-    if _groq_client is not None:
+    global _whisper_cooldown_until
+    if _groq_client is not None and time.time() >= _whisper_cooldown_until:
         try:
             wav_bytes = BytesIO(audio.get_wav_data())
             wav_bytes.name = "speech.wav"
@@ -162,7 +164,11 @@ def _transcribe_audio(audio) -> str:
                 return ""
             return text
         except Exception as e:
-            nova_log.warning(f"Groq Whisper failed, falling back to Google STT: {e}")
+            if "429" in str(e) or "rate_limit" in str(e).lower():
+                _whisper_cooldown_until = time.time() + 900
+                nova_log.warning("Groq Whisper rate-limited (429); switching to Google STT for 15 minutes.")
+            else:
+                nova_log.warning(f"Groq Whisper failed, falling back to Google STT: {e}")
 
     return _recognizer.recognize_google(audio, language="en-IN")
 
