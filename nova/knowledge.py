@@ -24,13 +24,13 @@ def web_search(query: str = "") -> str:
         return "Web par kya search karna hai?"
 
     snippets: list[str] = []
-    # 1. DuckDuckGo Instant Answer JSON API
+    # 1. DuckDuckGo Instant Answer JSON API (short timeout to avoid blocking voice loop)
     try:
         url = "https://api.duckduckgo.com/?" + urllib.parse.urlencode(
             {"q": q, "format": "json", "no_html": "1", "skip_disambig": "1"}
         )
         req = urllib.request.Request(url, headers={"User-Agent": "NovaAI/1.0"})
-        with urllib.request.urlopen(req, timeout=6) as resp:
+        with urllib.request.urlopen(req, timeout=4) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="ignore"))
         if data.get("AbstractText"):
             snippets.append(data["AbstractText"])
@@ -47,7 +47,7 @@ def web_search(query: str = "") -> str:
         try:
             url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": q})
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 NovaAI/1.0"})
-            with urllib.request.urlopen(req, timeout=8) as resp:
+            with urllib.request.urlopen(req, timeout=5) as resp:
                 body = resp.read().decode("utf-8", errors="ignore")
             matches = re.findall(r'class="result__snippet"[^>]*>(.*?)</a>', body, re.S)
             for m in matches[:4]:

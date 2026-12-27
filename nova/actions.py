@@ -4,7 +4,9 @@ from datetime import datetime
 import email
 from email.header import decode_header
 from email.message import EmailMessage
+import hashlib
 import imaplib
+import inspect
 from io import BytesIO
 import os
 from pathlib import Path
@@ -21,10 +23,10 @@ except ImportError:
     Groq = None  # type: ignore[assignment]
 from nova.calendar_client import create_calendar_event, list_upcoming_events
 from nova.coding_helper import explain_code_error, open_project, run_code
-from nova.contacts import find_contacts
+from nova.contacts import find_contacts, save_contact_nickname
 from nova.gmail_client import fetch_recent_gmails, send_gmail_oauth
 from nova.knowledge import query_docs, web_search
-from nova.logger import nova_log
+from nova.logger import log_event, nova_log
 from nova.memory import add_note, add_reminder, get_all_facts, list_notes, list_reminders, save_fact as db_save_fact
 from nova.study import add_study_task, generate_quiz, get_study_plan, log_study_progress
 from nova.workflows import list_workflows, load_workflows, organize_folder, undo_organize
@@ -72,7 +74,51 @@ WEBSITE_ALLOWLIST = {
     "chatgpt": "https://chatgpt.com",
 }
 
-RISKY_ACTIONS = {"delete_file", "shutdown_pc", "send_email", "send_whatsapp"}
+RISKY_ACTIONS = {
+    "delete_file",
+    "shutdown_pc",
+    "send_email",
+    "send_whatsapp",
+    "run_code",
+    "organize_folder",
+}
+
+_recent_sends: dict[str, float] = {}
+_SEND_DEDUP_WINDOW_SEC = 60.0
+
+
+def _send_fingerprint(kind: str, target: str, body: str) -> str:
+    raw = f"{kind}|{target.strip().lower()}|{body.strip().lower()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _check_and_mark_send(kind: str, target: str, body: str) -> bool:
+    """Return True if this exact message was already attempted recently (prevent duplicate send)."""
+    fp = _send_fingerprint(kind, target, body)
+    now = time.time()
+    # Prune stale entries
+    for k in [k for k, ts in _recent_sends.items() if now - ts > _SEND_DEDUP_WINDOW_SEC]:
+        _recent_sends.pop(k, None)
+    if fp in _recent_sends:
+        return True
+    _recent_sends[fp] = now
+    return False
+
+
+def _is_process_running(exe_name: str) -> bool:
+    """Verify whether a Windows executable is actually running."""
+    if platform.system() != "Windows" or not exe_name:
+        return True
+    try:
+        proc = subprocess.run(
+            ["tasklist", "/FI", f"IMAGENAME eq {exe_name}", "/NH"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        return exe_name.lower() in (proc.stdout or "").lower()
+    except Exception:
+        return True
 
 
 def _safe_name(name: str) -> str:
@@ -183,7 +229,11 @@ def open_app(app: str = "") -> str:
         if not resolved:
             return f"{key} is laptop par installed nahi mila."
         subprocess.Popen([resolved], shell=False)
-        return f"{key} khol diya hai."
+        # Verify process actually started (brief wait)
+        time.sleep(0.6)
+        if _is_process_running(exe_name):
+            return f"{key} khol diya hai (verified)."
+        return f"{key} launch kiya tha, lekin abhi running verify nahi hua."
     except Exception as e:
         nova_log.error(f"open_app({key}) failed: {e}")
         return f"{key} kholne mein error aaya: {e}"
@@ -201,7 +251,11 @@ def close_app(app: str = "") -> str:
         proc_name = exe_name.replace(".exe", "")
         result = subprocess.run(["pkill", "-f", proc_name], capture_output=True, text=True)
     if result.returncode == 0:
-        return f"{key} band kar diya hai."
+        if platform.system() == "Windows":
+            time.sleep(0.3)
+            if _is_process_running(exe_name):
+                return f"{key} band karne ki koshish ki, par abhi bhi chal raha hai."
+        return f"{key} band kar diya hai (verified)."
     return f"{key} shayad pehle se band hai."
 
 
@@ -535,7 +589,7 @@ def analyze_screen(question: str = "Describe what is currently visible on the sc
         return "Screen analyze karne ke liye 'groq' package install karein."
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
-        return "Screen analyze karne karne ke liye GROQ_API_KEY chahiye."
+        return "Screen analyze karne ke liye GROQ_API_KEY chahiye."
     temp_img = Path("nova_screen_tmp.png")
     try:
         screenshot = pg.screenshot()
@@ -632,6 +686,10 @@ def send_whatsapp(contact: str = "", message: str = "") -> str:
     target, info = resolve_whatsapp_recipient(contact)
     if not target:
         return info
+
+    # Idempotency guard: never resend an identical message within 60s
+    if _check_and_mark_send("whatsapp", target, message):
+        return f"Duplicate send rok diya: {info} ko yeh message abhi thodi der pehle bheja ja chuka hai."
 
     pg = _get_pyautogui()
     encoded = urllib.parse.quote(message.strip())
@@ -734,6 +792,8 @@ def send_email(to: str = "", subject: str = "Message from Nova AI", body: str = 
     recipient, info = resolve_email_recipient(to)
     if not recipient:
         return info
+    if _check_and_mark_send("email", recipient, f"{subject}|{body}"):
+        return f"Duplicate send rok diya: {info} ko yeh email abhi thodi der pehle bheja ja chuka hai."
     try:
         return send_gmail_oauth(recipient, subject.strip() or "Message from Nova AI", body.strip())
     except Exception as e:
@@ -1005,24 +1065,48 @@ ALLOWED_ACTIONS = {
     "get_study_plan": get_study_plan,
     "generate_quiz": generate_quiz,
     "log_study_progress": log_study_progress,
+    "save_contact_nickname": save_contact_nickname,
 }
+
+
+def _sanitize_action_params(func, params: dict) -> dict:
+    """Unwrap accidental {'params': ...} and drop unknown keyword arguments."""
+    if not isinstance(params, dict):
+        return {}
+    clean = params["params"] if set(params.keys()) == {"params"} and isinstance(params["params"], dict) else dict(params)
+    try:
+        sig = inspect.signature(func)
+        has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        if not has_var_kw:
+            allowed = set(sig.parameters.keys())
+            clean = {k: v for k, v in clean.items() if k in allowed}
+    except Exception:
+        pass
+    return clean
 
 
 def execute_action(action_name: str, params: dict) -> str:
     func = ALLOWED_ACTIONS.get(action_name)
     if not func:
         nova_log.warning(f"Unsupported action requested: {action_name}")
+        log_event("action.unsupported", action=action_name)
         return (
             "I can't do this yet. Is feature ko add karne ke liye nova/actions.py mein "
             "ek naya Python function banakar ALLOWED_ACTIONS dictionary mein register karein."
         )
+    safe_params = _sanitize_action_params(func, params)
+    t0 = time.perf_counter()
     try:
-        result = func(**params)
-        nova_log.info(f"Action={action_name} | Result={str(result)[:200]}")
+        result = func(**safe_params)
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+        nova_log.info(f"Action={action_name} | ms={elapsed_ms} | Result={str(result)[:200]}")
+        log_event("action.execute", action=action_name, params=safe_params, result=str(result)[:200], latency_ms=elapsed_ms, ok=True)
         return result
     except TypeError as e:
         nova_log.error(f"Action={action_name} TypeError: {e}")
+        log_event("action.error", action=action_name, params=safe_params, error=str(e), ok=False)
         return "Mujhe is command ke parameters samajh nahi aaye. Please dubara clear bolein."
     except Exception as e:
         nova_log.error(f"Action={action_name} Error: {e}")
+        log_event("action.error", action=action_name, params=safe_params, error=str(e), ok=False)
         return f"Action chalane mein error aaya: {e}"

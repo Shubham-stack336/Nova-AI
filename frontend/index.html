@@ -1010,6 +1010,9 @@
                             showConfirmModal(data);
                             return;
                         }
+                        if (data.type === "heard" && data.text) {
+                            showToast(`Heard: ${data.text}`);
+                        }
                         applyState(data);
                     } catch (_) {}
                 };

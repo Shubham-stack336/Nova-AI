@@ -20,7 +20,8 @@ import uvicorn
 
 from nova.actions import RISKY_ACTIONS, execute_action, resolve_email_recipient, resolve_whatsapp_recipient
 from nova.brain import NovaBrain
-from nova.logger import nova_log
+from nova.health import format_health_report, run_health_check
+from nova.logger import log_event, nova_log
 from nova.memory import (
     delete_fact,
     get_all_facts,
@@ -37,10 +38,10 @@ from nova.observability import get_metrics_summary
 from nova.permissions import get_permissions, is_action_allowed, set_permissions
 from nova.knowledge import extract_uploaded_text
 from nova.telegram_bridge import start_telegram_bridge
-from nova.voice import listen, speak, speak_async, stop_speaking
+from nova.voice import BARGE_IN_WORDS, is_speaking, listen, speak, speak_async, stop_speaking
 from nova.workflows import load_workflows, save_workflow
 
-WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova", "hi nova", "nova start", "start nova", "wake up nova", "start")
+WAKE_WORDS = ("hello nova", "hello nov", "halo nova", "hlo nova", "hey nova", "hi nova", "nova start", "start nova", "wake up nova", "ओके नोवा", "हे नोवा", "हेलो नोवा")
 SLEEP_WORDS = ("nova stop", "stop listening", "nova sleep", "go to sleep", "so jao", "nova exit", "exit nova", "no exit", "nova band", "band ho ja", "quit nova", "exit")
 HARD_EXIT_WORDS = ("nova terminate permanently", "shutdown nova service")
 CONFIRM_WORDS = (
@@ -74,6 +75,8 @@ IS_CLOUD = bool(os.getenv("RENDER") or os.getenv("PORT"))
 state = {
     "status": "cloud" if IS_CLOUD else "starting",
     "is_awake": False,
+    "health": {},
+    "last_heard": "",
 }
 brain: NovaBrain | None = None
 brain_error: str = ""
@@ -139,6 +142,8 @@ def _build_status_payload() -> dict:
     return {
         "status": state["status"],
         "is_awake": state["is_awake"],
+        "last_heard": state.get("last_heard", ""),
+        "health": state.get("health", {}),
         "messages": get_recent_messages(limit=25),
         "notes": list_notes(limit=10),
         "reminders": [{"text": t, "time": tm} for t, tm in list_reminders(limit=10)],
@@ -266,9 +271,15 @@ def handle_command(command: str, async_speech: bool = False) -> str:
         (speak_async if async_speech else speak)(bye)
         _shutdown_now()
         return bye
+    if lowered in BARGE_IN_WORDS and is_speaking():
+        stop_speaking()
+        log_event("voice.barge_in", text=command)
+        set_status("listening" if state["is_awake"] else "sleeping")
+        return "Okay, stopped."
     if any(word in lowered for word in SLEEP_WORDS):
         state["is_awake"] = False
-        msg = "Okay, Nova band ho gayi hai. Dubara start karne ke liye Hello Nova ya Start bolein."
+        stop_speaking()
+        msg = "Okay, Nova band ho gayi hai. Dubara start karne ke liye Hello Nova bolein."
         set_status("speaking")
         (speak_async if async_speech else speak)(msg)
         set_status("sleeping")
@@ -298,7 +309,9 @@ def handle_command(command: str, async_speech: bool = False) -> str:
         say = speak_async if async_speech else speak
 
     results: list[str] = []
-    for step in actions:
+    _FAIL_MARKERS = ("error aaya", "nahi mila", "nahi mili", "duplicate send rok diya", "failed", "not found", "parameter")
+    total_steps = len(actions)
+    for idx, step in enumerate(actions, start=1):
         action = step["action"]
         params = step.get("params", {})
 
@@ -310,9 +323,12 @@ def handle_command(command: str, async_speech: bool = False) -> str:
 
         allowed, perm_reason = is_action_allowed(action, "default")
         if not allowed:
+            step_msg = f"Step {idx}/{total_steps} ({action}) blocked: {perm_reason}" if total_steps > 1 else perm_reason
             set_status("speaking")
-            say(perm_reason)
-            results.append(perm_reason)
+            say(step_msg)
+            results.append(step_msg)
+            if total_steps > 1:
+                break
             continue
 
         if action in RISKY_ACTIONS:
@@ -339,6 +355,7 @@ def handle_command(command: str, async_speech: bool = False) -> str:
                 continue
             if ask_confirmation(action, params):
                 result = execute_action(action, params)
+                brain.record_action_outcome(action, params, result)
                 set_status("speaking")
                 say(result)
                 results.append(result)
@@ -346,25 +363,43 @@ def handle_command(command: str, async_speech: bool = False) -> str:
                 set_status("speaking")
                 say("Okay, action cancelled.")
                 results.append("Okay, action cancelled.")
+                if total_steps > 1:
+                    break
             continue
 
-        if action not in SPEAK_RESULT_ACTIONS and len(actions) == 1:
+        if action not in SPEAK_RESULT_ACTIONS and total_steps == 1:
             set_status("speaking")
             say(reply)
 
         result = execute_action(action, params)
+        brain.record_action_outcome(action, params, result)
         print(f"Action Result ({action}): {result}")
-        if action in SPEAK_RESULT_ACTIONS:
+
+        low_res = str(result).lower()
+        step_failed = any(m in low_res for m in _FAIL_MARKERS)
+        if action in SPEAK_RESULT_ACTIONS or step_failed:
             set_status("speaking")
             say(result)
             results.append(result)
         else:
-            results.append(reply)
+            results.append(result if "verified" in low_res else reply)
+
+        if step_failed and total_steps > 1:
+            fail_note = f"Step {idx}/{total_steps} ({action}) fail hua, isliye baaki steps rok diye."
+            results.append(fail_note)
+            say(fail_note)
+            log_event("workflow.step_failed", step=idx, total=total_steps, action=action, reason=str(result)[:200])
+            break
 
     final_reply = " ".join(r for r in results if r) or reply
     set_status("cloud" if IS_CLOUD else ("listening" if state["is_awake"] else "sleeping"))
     notify_clients("reply", {"reply": final_reply})
     return final_reply
+
+
+def _on_voice_heard(text: str) -> None:
+    state["last_heard"] = text
+    notify_clients("heard", {"text": text})
 
 
 def voice_loop() -> None:
@@ -376,7 +411,7 @@ def voice_loop() -> None:
         try:
             if not state["is_awake"]:
                 set_status("sleeping")
-                text = listen(prompt="Sleeping... (Say 'Hello Nova')", silent_errors=True)
+                text = listen(prompt="Sleeping... (Say 'Hello Nova')", silent_errors=True, on_heard=_on_voice_heard)
                 if not text:
                     continue
                 woke, command = extract_wake_command(text)
@@ -389,23 +424,30 @@ def voice_loop() -> None:
                     continue
             else:
                 set_status("listening")
-                command = listen(prompt="Listening...")
+                command = listen(prompt="Listening...", on_heard=_on_voice_heard)
                 if not command:
                     continue
 
             lowered = command.lower().strip(" .!?")
+            if lowered in BARGE_IN_WORDS:
+                stop_speaking()
+                log_event("voice.barge_in", text=command)
+                continue
             if any(word in lowered for word in HARD_EXIT_WORDS):
                 set_status("speaking")
                 speak("Goodbye, closing Nova.")
                 os._exit(0)
             if any(word in lowered for word in SLEEP_WORDS):
                 state["is_awake"] = False
+                stop_speaking()
                 set_status("speaking")
-                speak("Okay, Nova band ho gayi hai. Dubara start karne ke liye Hello Nova ya Start bolein.")
+                speak("Okay, Nova band ho gayi hai. Dubara start karne ke liye Hello Nova bolein.")
                 continue
 
             handle_command(command)
         except Exception as e:
+            nova_log.error(f"Voice loop error: {e}")
+            log_event("voice.loop_error", error=str(e))
             print(f"(Voice Loop Error: {e})")
 
 
@@ -459,11 +501,16 @@ async def lifespan(app: FastAPI):
     global brain, brain_error, main_loop
     main_loop = asyncio.get_running_loop()
     init_db()
+    health = run_health_check(include_apps=not IS_CLOUD)
+    state["health"] = health
+    print(format_health_report(health))
+    log_event("startup.health", ok=health["ok"], warnings=health["warnings"], summary=health["summary"])
     try:
         brain = NovaBrain()
     except Exception as e:
         brain_error = f"NovaBrain init error: {e}"
         print(brain_error)
+        log_event("startup.brain_error", error=str(e))
     if not IS_CLOUD:
         threading.Thread(target=voice_loop, daemon=True).start()
         threading.Thread(target=hotkey_loop, daemon=True).start()
@@ -512,6 +559,13 @@ def serve_ui():
 @app.get("/api/status")
 def get_status():
     return _build_status_payload()
+
+
+@app.get("/api/health")
+def get_health():
+    health = run_health_check(include_apps=not IS_CLOUD)
+    state["health"] = health
+    return health
 
 
 @app.get("/api/permissions")
