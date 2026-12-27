@@ -142,10 +142,12 @@ def test_phase6_features():
     assert "completed" in log_study_progress("Binary Search", user_id=suid)
     assert "Quiz" in generate_quiz("trees")
 
-    # Coding helper + cited RAG
+    # Coding helper + cited RAG (use temp dir so CI works without gitignored workspace/)
     assert "KeyError" in explain_code_error("KeyError: 'foo'")
-    rag = execute_action("query_docs", {"query": "prime"})
-    assert "Sources:" in rag
+    with tempfile.TemporaryDirectory() as rag_tmp:
+        (Path(rag_tmp) / "prime_sample.py").write_text("def is_prime(n):\n    return n > 1\n", encoding="utf-8")
+        rag = execute_action("query_docs", {"query": "prime", "folder": rag_tmp})
+        assert "Sources:" in rag and "prime_sample.py" in rag
 
 
 if __name__ == "__main__":
