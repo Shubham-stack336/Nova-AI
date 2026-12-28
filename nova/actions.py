@@ -259,6 +259,12 @@ def close_app(app: str = "") -> str:
     return f"{key} shayad pehle se band hai."
 
 
+_SKIP_SCAN_DIRS = {
+    "venv", ".venv", "env", ".env", "node_modules", ".git", "__pycache__",
+    ".pytest_cache", "site-packages", "dist", "build", ".next",
+}
+
+
 def find_file(query: str = "", folder: str = "") -> str:
     """Find files matching query across Desktop, Documents, Downloads, and workspace."""
     q = (query or "").strip().lower()
@@ -275,11 +281,15 @@ def find_file(query: str = "", folder: str = "") -> str:
         if not root.exists():
             continue
         try:
-            for item in root.rglob("*"):
-                if item.is_file() and q in item.name.lower():
-                    matches.append(str(item))
-                    if len(matches) >= 8:
-                        break
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if d.lower() not in _SKIP_SCAN_DIRS and not d.startswith(".")]
+                for fname in filenames:
+                    if q in fname.lower():
+                        matches.append(str(Path(dirpath) / fname))
+                        if len(matches) >= 8:
+                            break
+                if len(matches) >= 8:
+                    break
         except Exception:
             continue
         if len(matches) >= 8:
@@ -302,9 +312,13 @@ def open_file(name: str = "") -> str:
         for root in roots:
             if not root.exists():
                 continue
-            for item in root.rglob("*"):
-                if item.is_file() and ql in item.name.lower():
-                    target = item
+            for dirpath, dirnames, filenames in os.walk(root):
+                dirnames[:] = [d for d in dirnames if d.lower() not in _SKIP_SCAN_DIRS and not d.startswith(".")]
+                for fname in filenames:
+                    if ql in fname.lower():
+                        target = Path(dirpath) / fname
+                        break
+                if target is not None:
                     break
             if target is not None:
                 break
@@ -600,7 +614,7 @@ def analyze_screen(question: str = "Describe what is currently visible on the sc
 
         client = Groq(api_key=api_key)
         resp = client.chat.completions.create(
-            model="openai/gpt-oss-20b",
+            model="openai/gpt-oss-120b",
             messages=[
                 {
                     "role": "system",
@@ -616,7 +630,7 @@ def analyze_screen(question: str = "Describe what is currently visible on the sc
                 },
             ],
             temperature=0.2,
-            max_tokens=220,
+            max_tokens=600,
             reasoning_effort="low",
         )
         return (resp.choices[0].message.content or "").strip() or "Screen analyze ho gayi."

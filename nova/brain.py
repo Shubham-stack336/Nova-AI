@@ -179,9 +179,11 @@ class NovaBrain:
 
     def _pick_model(self) -> str:
         preferred = (
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "qwen/qwen3.8-27b",
             "llama-3.3-70b-versatile",
             "llama-3.1-8b-instant",
-            "openai/gpt-oss-20b",
             "qwen/qwen3-32b",
             "gemma2-9b-it",
         )
@@ -189,16 +191,16 @@ class NovaBrain:
             available = {m.id for m in self.client.models.list().data}
             candidates = [
                 m for m in sorted(available)
-                if not any(x in m for x in ("whisper", "guard", "tts", "orpheus", "playai", "allam"))
+                if not any(x in m for x in ("whisper", "guard", "tts", "orpheus", "playai", "allam", "safeguard"))
             ]
             ordered = [m for m in preferred if m in available] + [m for m in candidates if m not in preferred]
             if ordered:
                 self.fallback_models = ordered[1:4]
                 return ordered[0]
-        except Exception:
-            pass
-        self.fallback_models = []
-        return "llama-3.1-8b-instant"
+        except Exception as e:
+            nova_log.warning(f"_pick_model models.list() failed: {e}")
+        self.fallback_models = ["openai/gpt-oss-20b", "qwen/qwen3.8-27b", "llama-3.3-70b-versatile"]
+        return "openai/gpt-oss-120b"
 
     def _build_memory_context(self, user_text: str) -> str:
         parts: list[str] = []
@@ -356,7 +358,7 @@ class NovaBrain:
             "tools": tools,
             "tool_choice": "auto",
             "temperature": 0.2,
-            "max_tokens": 512,
+            "max_tokens": 1536,
         }
         if "gpt-oss" in model_id:
             create_kwargs["reasoning_effort"] = "low"
@@ -395,7 +397,7 @@ class NovaBrain:
             "model": model_id,
             "messages": messages,
             "temperature": 0.2,
-            "max_tokens": 512,
+            "max_tokens": 1536,
         }
         if use_json_mode:
             create_kwargs["response_format"] = {"type": "json_object"}
@@ -434,10 +436,6 @@ class NovaBrain:
             }
 
         self.history.append({"role": "user", "content": user_text})
-        try:
-            save_message("user", user_text, user_id=self.user_id)
-        except Exception as e:
-            nova_log.warning(f"save_message(user) failed: {e}")
 
         # Fast local router for simple unambiguous commands (<5ms, zero LLM latency)
         local_hit = self._fast_local_route(user_text)
@@ -447,6 +445,7 @@ class NovaBrain:
             latency_ms = (time.perf_counter() - t0) * 1000
             self.history.append({"role": "assistant", "content": reply})
             try:
+                save_message("user", user_text, user_id=self.user_id)
                 save_message("assistant", reply, user_id=self.user_id)
             except Exception:
                 pass
@@ -535,11 +534,14 @@ class NovaBrain:
             actions = self._normalize_actions(data)
             reply = str(data.get("reply", "")).strip() or "Okay."
             self.last_error = ""
+            if used_model != self.model:
+                self.model = used_model
             self.history.append({"role": "assistant", "content": reply})
             try:
+                save_message("user", user_text, user_id=self.user_id)
                 save_message("assistant", reply, user_id=self.user_id)
             except Exception as e:
-                nova_log.warning(f"save_message(assistant) failed: {e}")
+                nova_log.warning(f"save_message failed: {e}")
 
             usage = getattr(response, "usage", None)
             tokens_est = int(getattr(usage, "total_tokens", 0) or (len(user_text) + len(reply)) // 4)

@@ -287,7 +287,7 @@ def hybrid_rank_documents(query: str, docs: list[str], top_k: int = 5) -> list[t
     rrf_k = 60.0
     fused: list[tuple[int, float]] = []
     for idx in range(n_docs):
-        if bm25_scores[idx] == 0.0 and cos_scores[idx] < 0.08:
+        if bm25_scores[idx] == 0.0 and cos_scores[idx] < 0.22:
             continue
         rrf = (1.0 / (rrf_k + bm25_ranks[idx] + 1)) + (1.0 / (rrf_k + cos_ranks[idx] + 1))
         boost = 0.02 if query.lower().strip() in docs[idx].lower() else 0.0

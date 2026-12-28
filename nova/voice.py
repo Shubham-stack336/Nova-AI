@@ -74,6 +74,7 @@ _groq_client = Groq(api_key=_groq_key) if _groq_key else None
 _speak_lock = threading.Lock()
 _stop_speech_event = threading.Event()
 _is_speaking_flag = threading.Event()
+_last_spoke_at = 0.0
 _whisper_cooldown_until = 0.0
 
 
@@ -167,6 +168,8 @@ def speak(text: str) -> None:
                 except Exception as off_err:
                     nova_log.error(f"offline TTS failed: {off_err}")
         finally:
+            global _last_spoke_at
+            _last_spoke_at = time.time()
             _is_speaking_flag.clear()
 
 
@@ -242,6 +245,14 @@ def listen(
     if sr is None or _recognizer is None:
         time.sleep(5)
         return ""
+    # Wait for Nova's own TTS playback to finish + short reverb cooldown so mic doesn't hear Nova
+    wait_start = time.time()
+    while _is_speaking_flag.is_set() and (time.time() - wait_start) < 12.0:
+        time.sleep(0.05)
+    since_spoke = time.time() - _last_spoke_at
+    if 0 <= since_spoke < 0.4:
+        time.sleep(0.4 - since_spoke)
+    capture_started_at = time.time()
     try:
         with sr.Microphone(sample_rate=16000) as source:
             _mic_warned = False
@@ -265,6 +276,8 @@ def listen(
         time.sleep(5)
         return ""
 
+    if _is_speaking_flag.is_set() or _last_spoke_at > capture_started_at:
+        return ""
     try:
         text, engine = _transcribe_audio(audio)
         if text:

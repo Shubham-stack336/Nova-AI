@@ -34,7 +34,14 @@ def check_prompt_injection(text: str) -> tuple[bool, str]:
 def route_query(text: str) -> str:
     """Decide whether a query needs memory retrieval ('rag') or can answer directly ('direct')."""
     lowered = text.lower().strip()
-    direct_prefixes = ("hi", "hello", "hey", "what time", "time kya", "take a screenshot", "volume")
-    if any(lowered.startswith(p) for p in direct_prefixes) and len(lowered.split()) <= 6:
+    direct_prefixes = (
+        "hi", "hello", "hey", "namaste", "thanks", "thank you", "ok", "okay",
+        "good morning", "good evening", "good night", "how are you", "who are you",
+        "what can you do", "kya kar sakte", "kya madad", "what time", "time kya",
+        "take a screenshot", "volume", "open ", "close ", "weather",
+    )
+    if any(lowered.startswith(p) for p in direct_prefixes) and len(lowered.split()) <= 8:
+        return "direct"
+    if len(lowered.split()) <= 3 and not any(k in lowered for k in ("note", "remind", "remember", "number", "email", "fact", "study", "plan")):
         return "direct"
     return "rag"
