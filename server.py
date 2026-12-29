@@ -573,6 +573,11 @@ def serve_ui():
     return FileResponse("frontend/index.html")
 
 
+@app.get("/api/ping")
+def ping_local():
+    return {"ok": True, "service": "nova-local", "ts": int(time.time())}
+
+
 @app.get("/api/status")
 def get_status():
     return _build_status_payload()

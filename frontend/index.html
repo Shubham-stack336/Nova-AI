@@ -1261,6 +1261,14 @@
             } catch (_) {}
         }
 
+        async function pingServer() {
+            try {
+                await fetch(`${apiBase}/api/ping`, { cache: "no-store" });
+            } catch (_) {}
+        }
+
+        pingServer();
+        setInterval(pingServer, 5 * 60 * 1000);
         fetchStatus();
         setInterval(fetchStatus, 3000);
     </script>

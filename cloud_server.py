@@ -236,6 +236,11 @@ def health():
     return {"status": "ok", "service": "Nova AI Cloud API"}
 
 
+@app.get("/api/ping")
+def ping_cloud():
+    return {"ok": True, "service": "nova-cloud", "ts": int(datetime.now().timestamp())}
+
+
 @app.post("/api/auth/register")
 def api_register(req: AuthRequest):
     ok, data = register_user(req.username, req.password)
